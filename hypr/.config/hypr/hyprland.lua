@@ -57,6 +57,12 @@ hl.config({
         -- needs the file watcher. Cost: hand-edits to these files now want an
         -- explicit `hyprctl reload`.
         disable_autoreload = true,
+        -- Wake every monitor on the first input after DPMS off. hypridle's
+        -- on-resume is lost when an app drops its idle inhibitor while idle
+        -- (hypridle recreates its watchers), and the Sceptre re-hotplugs back
+        -- on by itself, so the Dell on DP-4 stayed dark after sleep.
+        key_press_enables_dpms = true,
+        mouse_move_enables_dpms = true,
     },
     input = {
         kb_layout = "us",
