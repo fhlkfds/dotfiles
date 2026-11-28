@@ -179,6 +179,31 @@ grep -Fq 'config ok' "$test_root/verify.log" || fail 'config verification did no
 [[ ! -e "$test_root/config/hypr/hyprland.conf" ]] ||
   fail 'config verification regenerated hyprland.conf'
 
+HOME="$test_root/home" lua - "$test_root/config/hypr" <<'LUA' || fail 'input does not wake every monitor after DPMS off'
+local hypr_root = assert(arg[1])
+local misc = {}
+local function stub()
+    return setmetatable({}, {
+        __index = function(self, key)
+            local value = stub()
+            rawset(self, key, value)
+            return value
+        end,
+        __call = function() return { kind = "stub" } end,
+    })
+end
+hl = stub()
+hl.config = function(options)
+    for key, value in pairs(options.misc or {}) do misc[key] = value end
+end
+package.path = hypr_root .. "/?.lua;" .. package.path
+dofile(hypr_root .. "/hyprland.lua")
+-- hypridle's on-resume can be lost, and a monitor that re-hotplugs comes back
+-- lit on its own, so only a compositor-side wake brings back the others.
+assert(misc.key_press_enables_dpms == true, "misc.key_press_enables_dpms must be true")
+assert(misc.mouse_move_enables_dpms == true, "misc.mouse_move_enables_dpms must be true")
+LUA
+
 fixture_hypr="$test_root/profile-hypr"
 mkdir -p "$fixture_hypr/monitor_profiles" "$test_root/bin" "$test_root/profile-runtime"
 # The applier consults the ACPI lid state (lid closed forces the internal
