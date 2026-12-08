@@ -55,7 +55,7 @@ stow security    # ~/.local/bin/yubikey-auth, safe YubiKey PAM setup/addition;
                  # ~/.local/bin/fingerprint-auth, laptop fingerprint sign-in;
                  # ~/.config/gnupg-conf gpg/gpg-agent examples
 stow ssh         # ~/.local/bin/sshpersist, SSH keepalive config fragment
-stow herdr       # ~/.config/herdr, ~/.local/bin/herdr-up (SUPER+Return)
+stow herdr       # ~/.config/herdr, ~/.local/bin/herdr-up
 stow browser     # Chromium extensions, flags, and native messaging hosts
 stow hypr        # ~/.config/hypr
 stow hyprlock    # ~/.config/hyprlock
@@ -121,8 +121,9 @@ state written through that symlink.
 
 ### Herdr tabs that reconnect
 
-`SUPER+Return` opens kitty running `herdr-up`, which attaches to Herdr at once
-and, in the background, types `sshpersist <host>` into each SSH tab whose shell
+`SUPER+Return` opens a plain kitty shell; Herdr does not start on its own.
+Run `herdr-up` in a terminal when you want Herdr. It attaches at once and, in
+the background, types `sshpersist <host>` into each SSH tab whose shell
 is idle. Herdr restores tabs after a reboot as local shells, so without it the
 `hubble` and `Hermes` tabs need reconnecting by hand. A busy tab (already
 connected, or running anything else) is left alone, and a missing tab is

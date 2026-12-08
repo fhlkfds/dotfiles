@@ -34,9 +34,7 @@ hl.on("hyprland.start", function()
     start("hermes", { workspace = "6 silent" })
     start("obsidian", { workspace = "3 silent" })
     start("t3code", { workspace = "4 silent" })
-    -- Workspace 1 comes up in herdr; quitting it drops back to a shell rather
-    -- than closing the window, so the workspace always has a terminal.
-    start("kitty zsh -c 'herdr; exec zsh'", { workspace = "1 silent" })
+    start("kitty", { workspace = "1 silent" })
     start("udiskie --automount --notify --no-tray")
     -- Computer-use daemon. It must run inside the Hyprland session to see the
     -- display and the AT-SPI accessibility bus; SSH clients only proxy to its
