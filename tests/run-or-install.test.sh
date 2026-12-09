@@ -180,8 +180,10 @@ if command -v lua >/dev/null 2>&1; then
     grep -Fq "\"description\":\"$description\",\"key\"" <<<"$binds" || fail "the $description bind lost its description"
     grep -Eq "/run-or-install $command( |\")" <<<"$binds" || fail "the $description bind is not wrapped"
   done
-  grep -Fq '/run-or-install kitty -e ' <<<"$binds" && grep -Fq 'run-if-deployed.sh herdr herdr-up' <<<"$binds" ||
-    fail 'the terminal bind does not open herdr-up'
+  # Herdr attaches every window to one shared session, so new terminals stay plain.
+  ! grep -Fq 'herdr-up' <<<"$binds" || fail 'a keybinding still opens herdr-up'
 fi
+! grep -Eq '^[^-]*start\(.*herdr' "$repo_root/hypr/.config/hypr/conf/autostart.lua" ||
+  fail 'autostart still opens herdr'
 
 printf 'ok: run-or-install\n'
