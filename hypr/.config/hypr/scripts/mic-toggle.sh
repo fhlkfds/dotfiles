@@ -12,6 +12,9 @@ wpctl_command=${MIC_TOGGLE_WPCTL:-wpctl}
 notify_command=${MIC_TOGGLE_NOTIFY_SEND:-notify-send}
 source_target=@DEFAULT_AUDIO_SOURCE@
 timeout_ms=1500
+# Reuse the last card id only this long. A daemon restart or a reboot resets
+# its id counter, and an old id could then name someone else's card.
+reuse_seconds=10
 dry_run=0
 
 usage() {
@@ -27,12 +30,15 @@ for argument in "$@"; do
   esac
 done
 
-# The card id from the last press. notify-send -r with an id the server has
-# already closed just opens a new card, so a stale id is harmless.
+# The card id from a recent press, saved as "<id> <epoch seconds>". notify-send
+# -r with an id the server has already closed just opens a new card.
 previous_id() {
-  local id=""
-  [[ -r "$state_file" ]] && IFS= read -r id <"$state_file" || true
-  [[ "$id" =~ ^[0-9]{1,10}$ ]] && printf '%s' "$id"
+  local id="" stamp=""
+  [[ -r "$state_file" ]] && read -r id stamp <"$state_file" || true
+  [[ "$id" =~ ^[0-9]{1,10}$ && "$stamp" =~ ^[0-9]{1,12}$ ]] || return 1
+  local age=$((EPOCHSECONDS - 10#$stamp))
+  (( age >= 0 && age <= reuse_seconds )) || return 1
+  printf '%s' "$id"
 }
 
 notify() {
@@ -52,7 +58,7 @@ notify() {
   id=$("$notify_command" "${args[@]}" "$summary" 2>/dev/null) || return 0
   [[ "$id" =~ ^[0-9]+$ ]] || return 0
   mkdir -p -- "${state_file%/*}"
-  printf '%s\n' "$id" >"$state_file.tmp.$$"
+  printf '%s %s\n' "$id" "$EPOCHSECONDS" >"$state_file.tmp.$$"
   mv -f -- "$state_file.tmp.$$" "$state_file"
 }
 

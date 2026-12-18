@@ -46,7 +46,7 @@ run_case() {
   mkdir -p "$FIXTURE_DIR"
   env PATH="$test_root/bin:$PATH" XDG_STATE_HOME="$FIXTURE_DIR/state" "$@"
 }
-state_of() { cat "$test_root/$1/state/hyprland-desktop/mic-toggle-notification-id"; }
+state_file_of() { printf '%s/%s/state/hyprland-desktop/mic-toggle-notification-id' "$test_root" "$1"; }
 
 # 1. First press mutes the source, not the sink, and sends a short transient card.
 run_case press "$script" || fail "first press exited non-zero"
@@ -59,7 +59,8 @@ for want in '-a Microphone' '-u low' '-t 1500' '-p' 'boolean:transient:true' \
   [[ "$card" == *"$want"* ]] || fail "first card lacks '$want': $card"
 done
 [[ "$card" == *' -r '* ]] && fail "first card replaced an id it never had"
-[[ $(state_of press) == 41 ]] || fail "card id was not saved"
+read -r saved_id saved_at <"$(state_file_of press)"
+[[ $saved_id == 41 && $saved_at =~ ^[0-9]+$ ]] || fail "card id and time were not saved: $saved_id $saved_at"
 
 # 2. Second press unmutes and replaces the saved card.
 FIXTURE_NOTIFY_ID=41 run_case press "$script" toggle
@@ -68,9 +69,20 @@ last=$(tail -n 1 "$test_root/press/notify.log")
 
 # 3. A corrupt saved id is ignored, not passed to notify-send.
 mkdir -p "$test_root/corrupt/state/hyprland-desktop"
-printf '1; rm -rf ~\n' >"$test_root/corrupt/state/hyprland-desktop/mic-toggle-notification-id"
+printf '1; rm -rf ~ %s\n' "$EPOCHSECONDS" >"$(state_file_of corrupt)"
 run_case corrupt "$script"
 [[ $(cat "$test_root/corrupt/notify.log") == *' -r '* ]] && fail "corrupt id reached notify-send"
+
+# 3b. An id saved before a daemon restart or reboot (older than 10 s, from an
+# old-format file, or from the future) is not reused: the new daemon may have
+# given that number to another card.
+for saved in "41 $((EPOCHSECONDS - 11))" "41" "41 $((EPOCHSECONDS + 60))"; do
+  rm -rf "$test_root/stale"
+  mkdir -p "$test_root/stale/state/hyprland-desktop"
+  printf '%s\n' "$saved" >"$(state_file_of stale)"
+  run_case stale "$script"
+  [[ $(cat "$test_root/stale/notify.log") == *' -r '* ]] && fail "stale id '$saved' was reused"
+done
 
 # 4. No notification daemon: the toggle still succeeds.
 FIXTURE_NOTIFY_FAIL=1 run_case nodaemon "$script" || fail "a failed notify-send failed the toggle"
@@ -113,6 +125,10 @@ ln -s "$real_notify" "$test_root/bin/notify-send"
 # Quickshell only imports modules inside the config folder, so copy the repo's
 # config and run a harness that shows the real card stack, which owns expiry.
 cp -R "$repo_root/quickshell/.config/quickshell" "$test_root/qs"
+# The service stores cards through $HOME/.local/bin/notificationctl; use the
+# repo's copy, not whatever is deployed (CI has none).
+mkdir -p "$test_root/home/.local/bin"
+ln -s "$repo_root/hypr/.local/bin/notificationctl" "$test_root/home/.local/bin/notificationctl"
 cat >"$test_root/qs/MicToggleHarness.qml" <<'QML'
 import Quickshell
 import QtQuick
@@ -160,7 +176,7 @@ wait
 E2E
 export FIXTURE_DIR="$test_root/e2e"
 mkdir -p "$FIXTURE_DIR"
-env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE PATH="$test_root/bin:$PATH" \
+env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE PATH="$test_root/bin:$PATH" HOME="$test_root/home" \
   XDG_STATE_HOME="$FIXTURE_DIR/state" XDG_RUNTIME_DIR="$FIXTURE_DIR" QT_QPA_PLATFORM=offscreen \
   HARNESS="$test_root/qs/MicToggleHarness.qml" SCRIPT="$script" \
   dbus-run-session -- bash "$test_root/e2e.sh"
