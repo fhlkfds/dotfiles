@@ -213,6 +213,29 @@ backlight device only get the volume pill.
 
 Validate with `bash tests/osd.test.sh`.
 
+## Microphone toggle
+
+The Forward side button on the MX Master 3 (`mouse:277`) mutes or unmutes the
+default microphone through `hypr/.config/hypr/scripts/mic-toggle.sh`. Each
+press toggles once; releasing the button does nothing. The bind works on every
+workspace and in every app, so browsers lose the button's "forward" action.
+Speakers are never touched.
+
+After each press, the script reads the real state back from `wpctl` and shows
+"Microphone muted" or "Microphone live". The card replaces the previous one,
+closes after 1.5 s, shows through Do Not Disturb, and stays out of history. The
+script keeps the last card id in
+`~/.local/state/hyprland-desktop/mic-toggle-notification-id`.
+
+```bash
+mic-toggle.sh --dry-run   # print the wpctl and notify-send commands; change nothing
+```
+
+Validate with `bash tests/mic-toggle.test.sh`. It drives the script against
+stub `wpctl` and `notify-send`, then runs the real notification service on a
+private D-Bus session and checks the single card, the replacement, the 1.5 s
+dismissal and the empty history.
+
 ## Voice dictation
 
 `SUPER+R` toggles dictation. It runs through
@@ -1102,6 +1125,15 @@ body uses a monospace font, has no line limit, and scrolls past 14 lines.
 
 ```bash
 notify-send -h boolean:desktop-verbatim:true "Command" 'sort < in > out'
+```
+
+A notification with the standard boolean hint `transient` set to true is short
+status feedback. It keeps the timeout its sender asked for, below the usual
+5 s and 8 s floors, and it is not saved to history when it closes. Under DND
+without a bypass it is dropped. `mic-toggle.sh` uses this for its 1.5 s card:
+
+```bash
+notify-send -t 1500 -h boolean:transient:true "Microphone muted"
 ```
 
 ### Debugging and validation

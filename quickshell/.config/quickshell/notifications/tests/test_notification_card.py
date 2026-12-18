@@ -139,7 +139,7 @@ Item {
   function addEntry(key, screen) {
     NotificationService.popupModel.append({key: key, app: "Fixture", desktopEntry: "", appIcon: "",
       summary: "Fixture", body: "", verbatim: false, image: "", actionsJson: "[]", glyph: "", urgency: 2,
-      expireTimeout: 0, timestamp: Date.now(), screenName: screen, deadline: 0, replay: false,
+      expireTimeout: 0, ephemeral: false, timestamp: Date.now(), screenName: screen, deadline: 0, replay: false,
       restored: false, closing: false, closeReason: ""})
   }
   function addArt(key, app, image, useAppIcon) {

@@ -8,6 +8,11 @@ assert.equal(logic.durationFor(2, 0, 5000, 8000, 30000), 0);
 assert.equal(logic.durationFor(2, -1, 5000, 8000, 30000), 0);
 assert.equal(logic.durationFor(2, 120000, 5000, 8000, 30000), 120000);
 assert.equal(logic.durationFor(2, 1000, 5000, 8000, 30000), 1000);
+// A transient card keeps its sender's short timeout, still capped.
+assert.equal(logic.durationFor(0, 1500, 5000, 8000, 30000, true), 1500);
+assert.equal(logic.durationFor(0, 90000, 5000, 8000, 30000, true), 30000);
+assert.equal(logic.durationFor(0, 0, 5000, 8000, 30000, true), 5000);
+assert.equal(logic.durationFor(0, 1500, 5000, 8000, 30000, false), 5000);
 assert.equal(logic.pausesOnHover(1), true);
 assert.equal(logic.pausesOnHover(0), true);
 assert.equal(logic.pausesOnHover(2), false);
@@ -48,6 +53,10 @@ assert.deepEqual(JSON.parse(screenshot.actionsJson), [
 assert.ok(logic.updateRoles().includes("actionsJson"));
 
 assert.ok(logic.updateRoles().includes("verbatim"));
+assert.ok(logic.updateRoles().includes("ephemeral"));
+assert.equal(logic.snapshotOf({id: 1, transient: true}, 1, "").ephemeral, true);
+assert.equal(logic.snapshotOf({id: 1, hints: {transient: true}}, 1, "").ephemeral, true);
+assert.equal(logic.snapshotOf({id: 1, hints: {}}, 1, "").ephemeral, false);
 
 const command = 'sort < in > out && echo "&amp;"\n\n\n  indented\r\nlast  ';
 const verbatim = logic.snapshotOf({id: 1, body: command, hints: {"desktop-verbatim": true}}, 1, "DP-1");

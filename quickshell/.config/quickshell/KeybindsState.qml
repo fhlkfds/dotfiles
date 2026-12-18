@@ -123,7 +123,7 @@ Singleton {
     { rank: 81, re: /^play temporary dotfiles history$/i },
     { rank: 82, re: /^pull and deploy dotfiles updates$/i },
     { rank: 83, re: /^volume (up|down)( \(pactl\))?$/i },
-    { rank: 84, re: /^mute( \(pactl\))?$/i },
+    { rank: 84, re: /^mute( \(pactl\))?$|^toggle microphone$/i },
     { rank: 85, re: /^play \/ pause$|^pause$|^(next|previous) track$|^stop playback$/i },
     { rank: 86, re: /^brightness (up|down)$/i },
     { rank: 87, re: /^lid (closed|opened):/i },

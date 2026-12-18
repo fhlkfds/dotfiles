@@ -3,9 +3,13 @@ function finiteNumber(value, fallback) {
   return isFinite(n) ? n : fallback
 }
 
-function durationFor(urgency, requested, lowMs, normalMs, maximumMs) {
+// A transient card (the freedesktop `transient` hint) is brief status
+// feedback, such as the microphone toggle, so it keeps the sender's short
+// timeout instead of the readability floor.
+function durationFor(urgency, requested, lowMs, normalMs, maximumMs, ephemeral) {
   var wanted = Math.max(0, finiteNumber(requested, 0))
   if (Number(urgency) === 2) return wanted
+  if (ephemeral && wanted > 0) return Math.min(maximumMs, wanted)
   var floor = Number(urgency) === 0 ? lowMs : normalMs
   return Math.min(maximumMs, Math.max(floor, wanted))
 }
@@ -55,6 +59,12 @@ function wantsVerbatim(notification) {
   return value === "true" || value === "1"
 }
 
+function isTransient(notification) {
+  if (notification && notification.transient === true) return true
+  var value = stringHint(notification && notification.hints, "transient")
+  return value === "true" || value === "1"
+}
+
 function knownGlyph(notification) {
   var explicit = stringHint(notification && notification.hints, "desktop-glyph") ||
                  stringHint(notification && notification.hints, "omarchy-glyph")
@@ -90,6 +100,7 @@ function snapshotOf(notification, timestamp, screenName) {
     glyph: knownGlyph(n),
     urgency: finiteNumber(n.urgency, 1),
     expireTimeout: Math.max(0, finiteNumber(n.expireTimeout, 0)),
+    ephemeral: isTransient(n),
     timestamp: ts,
     screenName: String(screenName || ""),
     deadline: 0,
@@ -101,7 +112,7 @@ function snapshotOf(notification, timestamp, screenName) {
 }
 
 var UPDATE_ROLES = ["app", "desktopEntry", "appIcon", "summary", "body", "image", "actionsJson",
-                    "verbatim", "glyph", "urgency", "expireTimeout"]
+                    "verbatim", "glyph", "urgency", "expireTimeout", "ephemeral"]
 
 function replacementSnapshot(notification, old) {
   var next = snapshotOf(notification, old.timestamp, old.screenName)

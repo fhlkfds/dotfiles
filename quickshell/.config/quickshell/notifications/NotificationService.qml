@@ -73,11 +73,12 @@ Singleton {
     return root.screenExists(name) ? name : root.focusedScreenName()
   }
 
-  function durationFor(urgency, requested) {
+  function durationFor(urgency, requested, ephemeral) {
     return Logic.durationFor(urgency, requested,
       NotificationConfig.lowTimeoutMs,
       NotificationConfig.normalTimeoutMs,
-      NotificationConfig.ordinaryMaxTimeoutMs)
+      NotificationConfig.ordinaryMaxTimeoutMs,
+      ephemeral)
   }
 
   function indexForKey(key) {
@@ -111,6 +112,7 @@ Singleton {
       glyph: String(v.glyph || ""),
       urgency: Number(v.urgency) === 0 || Number(v.urgency) === 2 ? Number(v.urgency) : 1,
       expireTimeout: Math.max(0, Number(v.expireTimeout) || 0),
+      ephemeral: !!v.ephemeral,
       timestamp: Number(v.timestamp) || Date.now(),
       screenName: root.screenFor(String(v.screenName || "")),
       deadline: Math.max(0, Number(v.deadline) || 0),
@@ -132,7 +134,7 @@ Singleton {
     notification.tracked = true
     const now = Date.now()
     const entry = Logic.snapshotOf(notification, now, root.focusedScreenName())
-    const duration = root.durationFor(entry.urgency, entry.expireTimeout)
+    const duration = root.durationFor(entry.urgency, entry.expireTimeout, entry.ephemeral)
     entry.deadline = duration > 0 ? now + duration : 0
 
     root.liveRefs[entry.key] = notification
@@ -153,6 +155,11 @@ Singleton {
     }
 
     if (root.dnd && !Logic.shouldBypassDnd(notification, NotificationConfig.dndBypassApps)) {
+      // Transient status feedback is stale by the time DND ends.
+      if (entry.ephemeral) {
+        root.forget(entry, notification)
+        return
+      }
       root.storeInHistory(entry, notification)
       root.debug("stored under DND", entry.app, entry.summary)
       return
@@ -166,6 +173,10 @@ Singleton {
   function storeInHistory(entry, notification) {
     persistence.writeHistory(entry)
     root.historyCount = Math.min(NotificationConfig.historyLimit, root.historyCount + 1)
+    root.forget(entry, notification)
+  }
+
+  function forget(entry, notification) {
     delete root.liveRefs[entry.key]
     delete root.liveKeysById[String(entry.originalId)]
     notification.tracked = false
@@ -197,7 +208,7 @@ Singleton {
       persistence.writeActive(current)
       return
     }
-    const duration = root.durationFor(updated.urgency, updated.expireTimeout)
+    const duration = root.durationFor(updated.urgency, updated.expireTimeout, updated.ephemeral)
     popupModel.setProperty(index, "deadline", duration > 0 ? Date.now() + duration : 0)
     const row = popupModel.get(index)
     persistence.writeActive(row)
@@ -230,7 +241,9 @@ Singleton {
     const reason = String(entry.closeReason || "dismiss")
     const ref = root.liveRefs[key]
 
-    if (!entry.replay) {
+    // Transient cards are status feedback, not history.
+    if (entry.ephemeral) persistence.removeActive(entry)
+    else if (!entry.replay) {
       persistence.archive(entry)
       root.historyCount = Math.min(NotificationConfig.historyLimit, root.historyCount + 1)
     }
@@ -365,11 +378,14 @@ Singleton {
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i]
       if (!Logic.validEntry(row)) continue
-      const duration = root.durationFor(row.urgency, row.expireTimeout)
+      const duration = root.durationFor(row.urgency, row.expireTimeout, row.ephemeral)
       const deadline = Number(row.deadline) || 0
       if (duration > 0 && deadline > 0 && deadline <= now) {
-        persistence.archive(row)
-        root.historyCount = Math.min(NotificationConfig.historyLimit, root.historyCount + 1)
+        if (row.ephemeral) persistence.removeActive(row)
+        else {
+          persistence.archive(row)
+          root.historyCount = Math.min(NotificationConfig.historyLimit, root.historyCount + 1)
+        }
         continue
       }
       row.restored = true

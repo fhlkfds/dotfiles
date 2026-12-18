@@ -81,7 +81,7 @@ PRIORITY = (
     r"^(start )?Gaming VM$", r"^toggle window transparency",
     r"^toggle window gaps", r"^cycle window layout$",
     r"^play temporary dotfiles history$", r"^pull and deploy dotfiles updates$",
-    r"^volume (up|down)( \(pactl\))?$", r"^mute( \(pactl\))?$",
+    r"^volume (up|down)( \(pactl\))?$", r"^mute( \(pactl\))?$|^toggle microphone$",
     r"^play / pause$|^pause$|^(next|previous) track$|^stop playback$",
     r"^brightness (up|down)$", r"^lid (closed|opened):",
     r"^(Zoom in|Zoom out|Reset zoom)$", r"mouse",
