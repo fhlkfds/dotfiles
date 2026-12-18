@@ -38,7 +38,19 @@ printf '%s\n' "$*" >>"$FIXTURE_DIR/notify.log"
 [[ ${FIXTURE_NOTIFY_FAIL:-0} == 1 ]] && exit 1
 printf '%s\n' "${FIXTURE_NOTIFY_ID:-41}"
 STUB
+# busctl answers as one notification daemon on one bus; the fixture can swap
+# either to fake a restart, or take the daemon away.
+cat >"$test_root/bin/busctl" <<'STUB'
+#!/usr/bin/env bash
+[[ ${FIXTURE_NO_BUS:-0} == 1 ]] && { printf 'Call failed\n' >&2; exit 1; }
+case "${*: -1}" in
+  GetId) printf 's "%s"\n' "${FIXTURE_BUS_ID:-0123456789abcdef0123456789abcdef}" ;;
+  org.freedesktop.Notifications) printf 's "%s"\n' "${FIXTURE_OWNER:-:1.7}" ;;
+  *) printf 'unexpected: %s\n' "$*" >&2; exit 3 ;;
+esac
+STUB
 chmod +x "$test_root/bin/"*
+daemon=0123456789abcdef0123456789abcdef/:1.7
 
 run_case() {
   local name=$1; shift
@@ -59,8 +71,7 @@ for want in '-a Microphone' '-u low' '-t 1500' '-p' 'boolean:transient:true' \
   [[ "$card" == *"$want"* ]] || fail "first card lacks '$want': $card"
 done
 [[ "$card" == *' -r '* ]] && fail "first card replaced an id it never had"
-read -r saved_id saved_at <"$(state_file_of press)"
-[[ $saved_id == 41 && $saved_at =~ ^[0-9]+$ ]] || fail "card id and time were not saved: $saved_id $saved_at"
+[[ $(cat "$(state_file_of press)") == "41 $daemon" ]] || fail "card id and daemon were not saved: $(cat "$(state_file_of press)")"
 
 # 2. Second press unmutes and replaces the saved card.
 FIXTURE_NOTIFY_ID=41 run_case press "$script" toggle
@@ -69,20 +80,31 @@ last=$(tail -n 1 "$test_root/press/notify.log")
 
 # 3. A corrupt saved id is ignored, not passed to notify-send.
 mkdir -p "$test_root/corrupt/state/hyprland-desktop"
-printf '1; rm -rf ~ %s\n' "$EPOCHSECONDS" >"$(state_file_of corrupt)"
+printf '1; rm -rf ~ %s\n' "$daemon" >"$(state_file_of corrupt)"
 run_case corrupt "$script"
 [[ $(cat "$test_root/corrupt/notify.log") == *' -r '* ]] && fail "corrupt id reached notify-send"
 
-# 3b. An id saved before a daemon restart or reboot (older than 10 s, from an
-# old-format file, or from the future) is not reused: the new daemon may have
-# given that number to another card.
-for saved in "41 $((EPOCHSECONDS - 11))" "41" "41 $((EPOCHSECONDS + 60))"; do
+# 3b. An id from another daemon is not reused: after a restart the new daemon
+# may have given that number to another app's card. Covers a restarted daemon,
+# a new bus (reboot or re-login), an old-format file, and no daemon to ask.
+for stale in "FIXTURE_OWNER=:1.8" "FIXTURE_BUS_ID=fedcba9876543210fedcba9876543210" \
+             "FIXTURE_OLD_FORMAT=1" "FIXTURE_NO_BUS=1"; do
   rm -rf "$test_root/stale"
   mkdir -p "$test_root/stale/state/hyprland-desktop"
+  saved="41 $daemon"
+  [[ $stale == FIXTURE_OLD_FORMAT=1 ]] && saved="41 $EPOCHSECONDS"
   printf '%s\n' "$saved" >"$(state_file_of stale)"
-  run_case stale "$script"
-  [[ $(cat "$test_root/stale/notify.log") == *' -r '* ]] && fail "stale id '$saved' was reused"
+  run_case stale env "$stale" "$script"
+  [[ $(cat "$test_root/stale/notify.log") == *' -r '* ]] && fail "id from another daemon was reused ($stale)"
 done
+# The same daemon keeps replacing however long the card has been up (a hovered
+# card can outlive its 1.5 s).
+rm -rf "$test_root/same"
+mkdir -p "$test_root/same/state/hyprland-desktop"
+printf '41 %s\n' "$daemon" >"$(state_file_of same)"
+touch -d '1 hour ago' "$(state_file_of same)"
+run_case same "$script"
+[[ $(cat "$test_root/same/notify.log") == *'-r 41'* ]] || fail "same daemon's card was not replaced"
 
 # 4. No notification daemon: the toggle still succeeds.
 FIXTURE_NOTIFY_FAIL=1 run_case nodaemon "$script" || fail "a failed notify-send failed the toggle"
@@ -103,6 +125,21 @@ grep -q 'set-mute' "$test_root/dry/wpctl.log" && fail "--dry-run toggled the mic
 out=$(run_case dry "$script" --dry-run)
 [[ "$out" == *'Microphone\ live'* ]] || fail "--dry-run on a muted source did not plan 'live': $out"
 
+# 6b. A press stuck in wpctl or D-Bus holds the lock; a later press gives up
+# after about 2 s instead of queueing forever.
+mkdir -p "$test_root/stuck/state/hyprland-desktop"
+lock="$(state_file_of stuck).lock"
+flock "$lock" sleep 5 &
+holder=$!
+sleep 0.2
+started=$EPOCHREALTIME
+if run_case stuck "$script" 2>/dev/null; then fail "press ran while an earlier one held the lock"; fi
+waited=$(( (${EPOCHREALTIME/./} - ${started/./}) / 1000 ))
+kill "$holder" 2>/dev/null || true
+wait "$holder" 2>/dev/null || true
+(( waited >= 1500 && waited <= 3500 )) || fail "blocked press waited ${waited} ms, want about 2000"
+[[ -e "$test_root/stuck/wpctl.log" ]] && fail "blocked press still toggled the microphone"
+
 # 7. Bad arguments exit 2.
 set +e; "$script" --bogus 2>/dev/null; status=$?; set -e
 [[ $status == 2 ]] || fail "bad argument exited $status, want 2"
@@ -116,12 +153,14 @@ binds=$(grep -v '^ *--' "$repo_root/hypr/.config/hypr/conf/keybindings.lua" | gr
 printf 'ok: mouse:277 is bound once, on press, to mic-toggle.sh\n'
 
 # 9. End to end with the real notification service on a private bus.
-for tool in quickshell dbus-run-session notify-send; do
+for tool in quickshell dbus-run-session notify-send busctl; do
   command -v "$tool" >/dev/null 2>&1 || { printf 'skip: %s not installed; end-to-end check not run\n' "$tool"; exit 0; }
 done
-real_notify=$(command -v notify-send)
-rm -f "$test_root/bin/notify-send"
-ln -s "$real_notify" "$test_root/bin/notify-send"
+for tool in notify-send busctl; do
+  real=$(command -v "$tool")
+  rm -f "$test_root/bin/$tool"
+  ln -s "$real" "$test_root/bin/$tool"
+done
 # Quickshell only imports modules inside the config folder, so copy the repo's
 # config and run a harness that shows the real card stack, which owns expiry.
 cp -R "$repo_root/quickshell/.config/quickshell" "$test_root/qs"

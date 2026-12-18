@@ -224,10 +224,11 @@ Speakers are never touched.
 After each press, the script reads the real state back from `wpctl` and shows
 "Microphone muted" or "Microphone live". The card replaces the previous one,
 closes after 1.5 s, shows through Do Not Disturb, and stays out of history. The
-script keeps the last card id and its time in
-`~/.local/state/hyprland-desktop/mic-toggle-notification-id` and reuses the id
-only within 10 s, so after a shell restart or a reboot it never replaces
-another app's card.
+script keeps the last card id, tagged with the notification daemon that gave
+it out, in `~/.local/state/hyprland-desktop/mic-toggle-notification-id`. It
+reuses the id only while that same daemon runs, so after a shell restart or a
+reboot it never replaces another app's card. A press waits at most 2 s for an
+earlier one that is stuck, then gives up.
 
 ```bash
 mic-toggle.sh --dry-run   # print the wpctl and notify-send commands; change nothing
