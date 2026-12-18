@@ -41,6 +41,7 @@ Item {
         required property string glyph
         required property int urgency
         required property real expireTimeout
+        required property bool ephemeral
         required property real timestamp
         required property string screenName
         required property real deadline
@@ -50,7 +51,7 @@ Item {
         required property string closeReason
 
         readonly property bool belongsHere: NotificationService.screenFor(screenName) === root.ownerScreen
-        readonly property real lifetime: NotificationService.durationFor(urgency, expireTimeout)
+        readonly property real lifetime: NotificationService.durationFor(urgency, expireTimeout, ephemeral)
         property real remainingMs: lifetime
         property real lastTick: Date.now()
 

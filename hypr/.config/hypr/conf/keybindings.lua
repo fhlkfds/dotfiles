@@ -205,6 +205,10 @@ exec(mod .. " + ALT + SHIFT + mouse_up", "Reset zoom", [[hyprctl -q eval 'hl.con
 exec("XF86AudioRaiseVolume", "volume up", "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+", { repeating = true, locked = true })
 exec("XF86AudioLowerVolume", "volume down", "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-", { repeating = true, locked = true })
 exec("XF86AudioMute", "mute", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle", { locked = true })
+-- MX Master 3 Forward button (mouse:277). A plain bind fires on press only,
+-- so one click is one toggle. It takes the button from every app, browsers'
+-- "forward" included.
+exec("mouse:277", "toggle microphone", cfg.scripts_dir .. "/mic-toggle.sh")
 exec("XF86AudioPlay", "play / pause", "playerctl play-pause")
 exec("XF86AudioPause", "pause", "playerctl pause")
 exec("XF86AudioNext", "next track", "playerctl next")
