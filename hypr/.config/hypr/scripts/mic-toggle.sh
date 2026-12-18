@@ -69,7 +69,12 @@ toggle() {
     notify "No microphone found" "󰍭"
     return 1
   }
-  if [[ "$volume" == *"[MUTED]"* ]]; then
+  local muted=0
+  [[ "$volume" == *"[MUTED]"* ]] && muted=1
+  # A dry run reads the state before a toggle that never happened, so the
+  # card it plans is the opposite of what it read.
+  [[ "$dry_run" -eq 1 ]] && muted=$((1 - muted))
+  if [[ "$muted" -eq 1 ]]; then
     notify "Microphone muted" "󰍭"
   else
     notify "Microphone live" "󰍬"

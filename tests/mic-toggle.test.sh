@@ -85,6 +85,11 @@ out=$(run_case dry "$script" --dry-run)
 grep -q 'set-mute' "$test_root/dry/wpctl.log" && fail "--dry-run toggled the microphone"
 [[ -e "$test_root/dry/notify.log" ]] && fail "--dry-run sent a notification"
 [[ "$out" == *'set-mute @DEFAULT_AUDIO_SOURCE@ toggle'* && "$out" == *'-t 1500'* ]] || fail "--dry-run did not print its plan: $out"
+# The source starts live, so the plan is the muted card the real press would send.
+[[ "$out" == *'Microphone\ muted'* ]] || fail "--dry-run planned the pre-toggle state: $out"
+: >"$test_root/dry/muted-DEFAULT_AUDIO_SOURCE"
+out=$(run_case dry "$script" --dry-run)
+[[ "$out" == *'Microphone\ live'* ]] || fail "--dry-run on a muted source did not plan 'live': $out"
 
 # 7. Bad arguments exit 2.
 set +e; "$script" --bogus 2>/dev/null; status=$?; set -e
@@ -161,7 +166,7 @@ env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE PATH="$test_root/bin:$PATH
   dbus-run-session -- bash "$test_root/e2e.sh"
 states=$(grep -o 'STATE.*' "$FIXTURE_DIR/qs.log" || true)
 [[ -n "$states" ]] || fail "harness logged nothing: $(tail -n 20 "$FIXTURE_DIR/qs.log")"
-grep -q 'max=1 ' <<<"$states" && ! grep -q 'max=[2-9]' <<<"$states" || fail "cards stacked: $states"
+if ! grep -q 'max=1 ' <<<"$states" || grep -q 'max=[2-9]' <<<"$states"; then fail "cards stacked: $states"; fi
 grep -q '\[Microphone live\]' <<<"$states" || fail "second press did not replace the card with 'live': $states"
 gone=$(grep -m1 'STATE count t=[0-9]* cards=0' <<<"$states" || true)
 gone=$(sed -E 's/.* t=([0-9]+) .*/\1/' <<<"$gone")
