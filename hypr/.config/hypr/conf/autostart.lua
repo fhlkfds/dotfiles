@@ -28,6 +28,8 @@ hl.on("hyprland.start", function()
     -- Live dictation captions, only when turned on in the menu (enabled).
     -- Enabling wants graphical-session.target, which this session never reaches.
     start("systemctl --user -q is-enabled voice-captions.service && systemctl --user start --no-block voice-captions.service")
+    -- Voice dictation on Super+R, where it is installed and enabled.
+    start("systemctl --user -q is-enabled voice-test.service && systemctl --user start --no-block voice-test.service")
     start("helium-browser", { workspace = "2 silent" })
     start("spotify", { workspace = "9 silent" })
     start("virt-manager", { workspace = "6 silent" })

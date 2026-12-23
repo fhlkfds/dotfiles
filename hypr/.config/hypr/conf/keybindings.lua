@@ -172,9 +172,17 @@ exec(mod .. " + CTRL + ALT + W", "stop Windows VM", "$HOME/.local/bin/windows-vm
 exec(mod .. " + SHIFT + ALT + W", "default browser private window", cfg.scripts_dir .. "/default-browser-private")
 app_exec(mod .. " + S", "spotify", "spotify")
 app_exec(mod .. " + O", "obsidian", "obsidian")
+-- voice-test replaces Hyprvoice where it is installed.
+local dictation = cfg.scripts_dir .. "/voice-dictation toggle"
+local voice_test = os.getenv("HOME") .. "/.local/bin/voice-test"
+local installed = io.open(voice_test)
+if installed then
+    installed:close()
+    dictation = voice_test .. " toggle"
+end
 -- A press bind, not release: Hyprland 0.57.0 passed a release bind's key press
 -- to the focused app, typing an "r" on every toggle.
-exec(mod .. " + R", "voice dictation", cfg.scripts_dir .. "/voice-dictation toggle")
+exec(mod .. " + R", "voice dictation", dictation)
 exec(mod .. " + CTRL + R", "paste last dictation", cfg.scripts_dir .. "/voice-dictation paste-last")
 bind(mod .. " + F", "toggle window floating / tiling", hl.dsp.window.float({ action = "toggle" }))
 exec(mod .. " + SHIFT + L", "cycle window layout", window_layout .. " cycle")
