@@ -1,0 +1,345 @@
+pragma Singleton
+import Quickshell
+import Quickshell.Io
+import QtQuick
+import "notes/NotesLogic.js" as NotesLogic
+
+// Quick notes (SUPER+Z). One Markdown file per note, in a folder any program
+// can read. Private and deleted notes live under a separate state folder, so
+// listing the shared folder, or the folder above it, does not turn them up.
+//
+// Typing is saved by a timer that later letters do not restart, so a crash
+// costs under a second. Only a write the disk confirmed counts as saved.
+Singleton {
+  id: root
+
+  readonly property string home: Quickshell.env("HOME")
+  readonly property string sharedDir: Quickshell.env("NOTES_DIR")
+    || (Quickshell.env("XDG_DATA_HOME") || home + "/.local/share") + "/notes"
+  readonly property string stateDir: Quickshell.env("NOTES_STATE_DIR")
+    || (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state") + "/quickshell/notes"
+  readonly property string privateDir: stateDir + "/private"
+  readonly property string trashDir: stateDir + "/trash"
+
+  property bool panelVisible: false
+  property string panelScreen: ""
+
+  // Newest first: { path, mtime, text }.
+  property var notes: []
+  property string query: ""
+  readonly property var shown: NotesLogic.matching(notes, query)
+  property var pins: []
+
+  // The note in the editor. `base` is what its file held when last read or
+  // written, so a file that differs from it was changed by someone else.
+  property string path: ""
+  property string text: ""
+  property string base: ""
+  property bool onDisk: false
+  readonly property bool isPrivate: NotesLogic.isInside(path, privateDir)
+  readonly property bool blank: text.trim() === ""
+  readonly property bool dirty: text !== base && (onDisk || !blank)
+  readonly property bool pinned: pins.indexOf(path) !== -1
+
+  property bool writing: false
+  property string sent: ""
+  property bool failing: false
+  property string notice: ""
+  readonly property string status: {
+    if (failing) return "Could not save to disk. Still trying."
+    if (notice !== "") return notice
+    if (!onDisk && blank) return isPrivate ? "New private note" : "New note"
+    const saved = dirty || writing ? "Saving" : "Saved"
+    return isPrivate ? "Private, " + saved.toLowerCase() : saved
+  }
+
+  // The editor's text was replaced from here rather than typed.
+  signal textReplaced(bool sameNote)
+
+  // ---- panel ----
+
+  function togglePanel(screenName) {
+    if (panelVisible) return close()
+    if (screenName === "") return
+    // Text the disk refused last time is still here, so show that instead.
+    if (!dirty) startNote()
+    query = ""
+    panelScreen = screenName
+    panelVisible = true
+    Qt.callLater(refresh)
+  }
+
+  function close() {
+    leave()
+    panelVisible = false
+  }
+
+  // ---- the note in the editor ----
+
+  function edited(value) {
+    if (value === text) return
+    text = value
+    if (!saver.running) saver.start()
+  }
+
+  function newNote() {
+    if (!leave()) return
+    query = ""
+    startNote()
+  }
+
+  function open(notePath) {
+    if (notePath === path || !leave()) return
+    path = notePath
+    const found = readDisk()
+    if (found === null) {
+      startNote()
+      tell("That note is no longer there")
+      refresh()
+      return
+    }
+    show(found)
+  }
+
+  function togglePrivate() {
+    if (writing) flush(true)
+    const target = isPrivate ? sharedDir : privateDir
+    // Nothing saved yet: aim the first save at the other folder, so the text
+    // never touches this one.
+    if (!onDisk) path = target + "/" + NotesLogic.fileName(path)
+    else if (!blank) moveTo(target)
+  }
+
+  function remove() {
+    if (blank) return newNote()
+    flush(true)
+    if (dirty || !moveTo(trashDir)) return
+    startNote()
+    tell("Moved to the trash folder")
+  }
+
+  function togglePin() {
+    if (blank) return tell("Write something before pinning")
+    flush(true)
+    if (dirty) return
+    if (!pinned && pins.length >= NotesLogic.MAX_PINS)
+      return tell("Only " + NotesLogic.MAX_PINS + " notes can be pinned")
+    savePins(pinned ? pins.filter(pin => pin !== path) : pins.concat([path]))
+  }
+
+  function startNote() {
+    path = sharedDir + "/" + NotesLogic.stamp(new Date()) + ".md"
+    show(null)
+  }
+
+  // Puts what a file holds in the editor, or a clean page for null.
+  function show(found) {
+    base = found ?? ""
+    text = base
+    onDisk = found !== null
+    failing = false
+    notice = ""
+    textReplaced(false)
+  }
+
+  // Saves before the editor moves on. False means the disk refused, so the
+  // text exists only here and must not be replaced.
+  function leave() {
+    flush(true)
+    if (dirty) return false
+    if (onDisk && blank) discard(path)
+    return true
+  }
+
+  // Copies first and removes the original only once the copy is on disk.
+  function moveTo(dir) {
+    flush(true)
+    if (dirty) return false
+    adoptOutsideEdit()
+    const from = path
+    const wasPinned = pinned
+    path = dir + "/" + NotesLogic.fileName(from)
+    const there = readDisk()
+    if (there !== null && there !== text || removing.indexOf(path) !== -1)
+      path = NotesLogic.variantPath(path, "moved", new Date())
+    onDisk = false
+    base = ""
+    flush(true)
+    if (dirty) {
+      saver.stop()
+      path = from
+      base = text
+      onDisk = true
+      failing = false
+      tell("Could not move the note")
+      return false
+    }
+    if (wasPinned && dir !== trashDir) savePins(pins.map(pin => pin === from ? path : pin))
+    discard(from)
+    return true
+  }
+
+  // ---- disk ----
+
+  // The current file's text, or null when there is no file.
+  function readDisk() {
+    disk.reload()
+    disk.waitForJob()
+    return disk.loaded ? disk.text() : null
+  }
+
+  // wait=true returns only once the write has succeeded or failed.
+  function flush(wait) {
+    saver.stop()
+    if (writing) {
+      if (!wait) return
+      disk.waitForJob()
+    }
+    if (!dirty) return
+    // Always read first. It finds a file someone else wrote, and FileView
+    // silently skips a write equal to its last one until it has read again.
+    const now = readDisk()
+    if (now !== null && now !== base && now !== text) {
+      path = NotesLogic.variantPath(path, "mine", new Date())
+      readDisk()
+      onDisk = false
+      tell("Changed elsewhere, so both copies were kept")
+      refresh()
+    }
+    sent = text
+    writing = true
+    disk.blockWrites = wait
+    disk.setText(sent)
+  }
+
+  function saved() {
+    writing = false
+    failing = false
+    base = sent
+    onDisk = true
+    if (!NotesLogic.isInside(path, trashDir)) {
+      notes = NotesLogic.withSaved(notes, { path: path, mtime: Date.now(), text: sent })
+      ++revision
+    }
+    if (dirty) saver.start()
+  }
+
+  function saveFailed() {
+    writing = false
+    failing = true
+    saver.start()
+  }
+
+  function adoptOutsideEdit() {
+    if (!onDisk || dirty || writing) return
+    const now = readDisk()
+    if (now === null || now === base || now.trim() === "") return
+    base = now
+    text = now
+    textReplaced(true)
+    refresh()
+  }
+
+  FileView {
+    id: disk
+    path: root.path
+    blockLoading: true
+    blockWrites: true
+    atomicWrites: true
+    watchChanges: true
+    printErrors: false
+    onSaved: root.saved()
+    onSaveFailed: root.saveFailed()
+    onFileChanged: Qt.callLater(root.adoptOutsideEdit)
+  }
+  Timer { id: saver; interval: 400; onTriggered: root.flush(false) }
+
+  function tell(message) {
+    notice = message
+    noticeTimer.restart()
+  }
+  Timer { id: noticeTimer; interval: 6000; onTriggered: root.notice = "" }
+
+  // ---- pins ----
+
+  Component.onCompleted: pins = NotesLogic.parsePins(pinsFile.text())
+
+  function savePins(next) {
+    pins = next
+    pinsFile.setText(JSON.stringify(next) + "\n")
+  }
+
+  FileView {
+    id: pinsFile
+    path: root.stateDir + "/pins.json"
+    blockLoading: true
+    blockWrites: true
+    atomicWrites: true
+    printErrors: false
+  }
+
+  // ---- the list ----
+
+  // Bumped by every change made here, so a listing read before it is dropped.
+  property int revision: 0
+  property var removing: []
+  property bool refreshAgain: false
+
+  function refresh() {
+    if (loader.running || removing.length > 0) {
+      refreshAgain = true
+      return
+    }
+    refreshAgain = false
+    loader.revision = revision
+    loader.running = true
+  }
+
+  function listed(raw) {
+    if (loader.revision !== revision || removing.length > 0) {
+      refreshAgain = true
+      return
+    }
+    try { notes = JSON.parse(raw) } catch (error) { return }
+    const kept = pins.filter(pin => notes.some(note => note.path === pin))
+    if (kept.length !== pins.length) savePins(kept)
+  }
+
+  function discard(oldPath) {
+    notes = NotesLogic.without(notes, oldPath)
+    if (pins.indexOf(oldPath) !== -1) savePins(pins.filter(pin => pin !== oldPath))
+    ++revision
+    removing = removing.concat([oldPath])
+    removeNext()
+  }
+
+  function removeNext() {
+    if (remover.running) return
+    if (removing.length === 0) {
+      if (refreshAgain) refresh()
+      return
+    }
+    remover.command = ["rm", "-f", "--", removing[0]]
+    remover.running = true
+  }
+
+  Process {
+    id: loader
+    property int revision: 0
+    command: ["python3", Quickshell.shellPath("notes/load.py"), root.sharedDir, root.stateDir]
+    stdout: StdioCollector { onStreamFinished: root.listed(text) }
+    onExited: if (root.refreshAgain) Qt.callLater(root.refresh)
+  }
+
+  Process {
+    id: remover
+    onExited: code => {
+      if (code !== 0) {
+        root.tell("Could not remove the old copy")
+        root.refreshAgain = true
+      }
+      root.removing = root.removing.slice(1)
+      Qt.callLater(root.removeNext)
+    }
+  }
+}

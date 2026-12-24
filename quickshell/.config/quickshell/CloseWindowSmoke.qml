@@ -18,6 +18,12 @@ Scope {
     function close() { panelVisible = false; closes += 1 }
   }
   QtObject {
+    id: notes
+    property bool panelVisible: false
+    property int closes: 0
+    function close() { panelVisible = false; closes += 1 }
+  }
+  QtObject {
     id: compositor
     property var requests: []
     function dispatch(request) { requests = requests.concat([request]) }
@@ -26,6 +32,7 @@ Scope {
     id: shortcut
     modesState: modes
     timerState: timer
+    notesState: notes
     hyprland: compositor
   }
 
@@ -57,6 +64,10 @@ Scope {
     shortcut.closeWindow()
     check("Super+Q dismisses the timer panel", !timer.panelVisible && timer.closes === 1)
     check("timer panel keeps the underlying window open", compositor.requests.length === 0)
+    notes.panelVisible = true
+    shortcut.closeWindow()
+    check("Super+Q dismisses the notes panel", !notes.panelVisible && notes.closes === 1)
+    check("notes panel keeps the underlying window open", compositor.requests.length === 0)
     console.log(failures === 0 ? "ok: close window shortcut" : "FAIL: close window shortcut")
     Qt.quit()
   }

@@ -37,6 +37,15 @@ Scope {
       output: modelData
     }
   }
+  // Notes pinned to the desktop.
+  Variants {
+    model: Quickshell.screens
+
+    NotesPinned {
+      required property var modelData
+      output: modelData
+    }
+  }
   // Spotify-only now-playing card on every monitor's desktop, hidden while
   // Spotify is closed or has nothing loaded.
   Variants {

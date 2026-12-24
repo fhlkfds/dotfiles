@@ -73,6 +73,7 @@ Singleton {
     { rank: 34, re: /^activity \(btop/i },
     { rank: 35, re: /^network speed test$/i },
     { rank: 36, re: /^timer$/i },
+    { rank: 36, re: /^quick notes$/i },
     { rank: 37, re: /^disks$/i },
     { rank: 38, re: /^eject removable drives$/i },
     { rank: 39, re: /^obsidian$/i },

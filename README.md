@@ -446,6 +446,38 @@ Test it with `bash tests/timer.test.sh`. It runs `node tests/timer.logic.test.js
 for the state machine, then `TimerSmoke.qml` with a fake clock, so nothing
 notifies or plays a sound.
 
+## Quick notes
+
+Press one key, type a thought, press Escape. It is saved as you type.
+
+- **Keys:** `SUPER+Z` opens the panel on the focused monitor with an empty note.
+  Escape, a click outside, `SUPER+Z` again and `SUPER+Q` close it and keep the
+  text.
+- **In the panel:** `Ctrl+F` searches every note (Enter opens the hit),
+  `Ctrl+Up` and `Ctrl+Down` move through the list, `Ctrl+N` starts a new note,
+  `Ctrl+P` pins, `Ctrl+L` makes the note private or shared again, and
+  `Ctrl+Delete` deletes it.
+- **Menu:** lmenu (`SUPER+SHIFT+A`), Trigger → Quick notes. Scripts can run
+  `quickshell ipc call notes toggle`.
+- **Where they live:** one Markdown file per note in
+  `${XDG_DATA_HOME:-~/.local/share}/notes`, named after the time you started
+  it. Any editor or agent can read them. If a file changes while you are typing
+  in it, both copies are kept.
+- **Private notes:** these go in a separate folder,
+  `${XDG_STATE_HOME:-~/.local/state}/quickshell/notes/private`, so an agent
+  pointed at the notes folder does not see them. They are hidden, not
+  encrypted: a program that looks there can read them. Do not put student
+  information in any quick note, private or not.
+- **Pins:** up to three notes stay on the desktop behind your windows. Clicks
+  pass through them.
+- **Deleted notes:** these move to the `trash` folder beside `private`. Move the
+  file back to restore it. Nothing empties that folder for you.
+- **Crashes:** a crash loses under a second of typing.
+
+Test it with `bash tests/notes.test.sh`. It drives the real panel on files in a
+temp folder, then kills the shell while it types. `NOTES_KILLS=20` runs more
+crashes.
+
 ## Disk speed test
 
 `disk-speedtest` measures a disk's sequential write, sequential read, and

@@ -467,6 +467,13 @@
     "action": "quickshell ipc call clipboard toggle"
   },
   {
+    "id": "trigger.notes",
+    "icon": "󰎚",
+    "label": "Quick notes",
+    "aliases": ["notes", "scratchpad"],
+    "action": "quickshell ipc call notes toggle"
+  },
+  {
     "id": "trigger.hardware",
     "icon": "󰢻",
     "label": "Hardware",
