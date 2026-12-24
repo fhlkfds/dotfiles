@@ -86,6 +86,7 @@ bind(mod .. " + CTRL + N", "night light", function()
 end)
 shell(mod .. " + SHIFT + N", "night light schedule", "nightlight")
 shell(mod .. " + ALT + Z", "timer", "timer")
+shell(mod .. " + Z", "quick notes", "notes")
 
 exec(mod .. " + comma", "dismiss newest notification", "$HOME/.local/bin/notificationctl dismiss-one")
 exec(mod .. " + SHIFT + comma", "dismiss all notifications", "$HOME/.local/bin/notificationctl dismiss-all")

@@ -358,7 +358,10 @@ cmd_shot() {
     timer)
       harness=TimerShot ok_line='ok: timer shots' timeout=120
       passed='typed 7m30s, started, counted down, rang and was dismissed' ;;
-    *) die 'shot: harnesses are battery-panel, voice-caption and timer' 2 ;;
+    notes)
+      harness=NotesShot ok_line='ok: notes shots' pngs_wanted=5
+      passed='typed, saved, searched, opened a private note and pinned two' ;;
+    *) die 'shot: harnesses are battery-panel, voice-caption, timer and notes' 2 ;;
   esac
   shift
   local -a envs=()
@@ -376,6 +379,8 @@ cmd_shot() {
   rm -rf -- "$sandbox/shell"
   cp -a "$shell_src" "$sandbox/shell"
   cp "$skill_dir/harness/$harness.qml" "$sandbox/shell/"
+  # Notes and pins left by an earlier shot would show up in this one.
+  [[ $name != notes ]] || rm -rf -- "$sandbox/home/.local/share/notes" "$sandbox/home/.local/state/quickshell/notes"
   local status=0
   # shellcheck disable=SC2016
   sandboxed "shot-$name" "$timeout" "${envs[@]+"${envs[@]}"}" -- \

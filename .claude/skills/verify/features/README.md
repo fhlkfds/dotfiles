@@ -62,6 +62,8 @@ the user sees. Four H2 sections follow, in this order:
 - [Timer](./timer.md): the countdown timer's key, bar pill, panel, alert and
   do-not-disturb silence, through a smoke and a clicked, typed shot with
   optional frames.
+- [Quick notes](./notes.md): the notes key, saving, search, private notes, pins
+  and the trash, through a smoke, a crash test and a typed shot.
 - [lmenu](./lmenu.md): the launcher tree, aliases, generated submenus and
   guards, through `lmenu --dry-run` and `--dry-run-display`.
 - [Keybind palette](./keybind-palette.md): the SUPER+K palette's collector,

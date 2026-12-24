@@ -195,6 +195,13 @@ Scope {
   }
 
   IpcHandler {
+    target: "notes"
+    function toggle(): void {
+      NotesState.togglePanel(bar.focusedScreen())
+    }
+  }
+
+  IpcHandler {
     target: "timer"
     function toggle(): void {
       TimerState.togglePanel(bar.focusedScreen())
@@ -236,6 +243,7 @@ Scope {
   GlobalShortcut { name: "nightlight"; description: "night light schedule"; onPressed: NightLightState.togglePanel(bar.focusedScreen()) }
   GlobalShortcut { name: "webapps"; description: "web app manager"; onPressed: WebAppState.togglePanel(bar.focusedScreen()) }
   GlobalShortcut { name: "timer"; description: "timer"; onPressed: TimerState.togglePanel(bar.focusedScreen()) }
+  GlobalShortcut { name: "notes"; description: "quick notes"; onPressed: NotesState.togglePanel(bar.focusedScreen()) }
 
   IpcHandler {
     target: "lmenu"
@@ -344,6 +352,16 @@ Scope {
     model: Quickshell.screens
 
     TimerPanel {
+      required property var modelData
+      screen: modelData
+      ownerScreen: modelData.name
+    }
+  }
+
+  Variants {
+    model: Quickshell.screens
+
+    NotesPanel {
       required property var modelData
       screen: modelData
       ownerScreen: modelData.name
