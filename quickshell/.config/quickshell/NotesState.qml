@@ -147,7 +147,11 @@ Singleton {
   function leave() {
     flush(true)
     if (dirty) return false
-    if (onDisk && blank) discard(path)
+    // Read again: another program may have just filled a note emptied here.
+    if (onDisk && blank && readDisk()?.trim() === "") {
+      discard(path)
+      onDisk = false
+    }
     return true
   }
 
@@ -155,7 +159,7 @@ Singleton {
   function moveTo(dir) {
     flush(true)
     if (dirty) return false
-    adoptOutsideEdit()
+    adoptOutsideEdit(false)
     const from = path
     const wasPinned = pinned
     path = dir + "/" + NotesLogic.fileName(from)
@@ -230,15 +234,25 @@ Singleton {
     saver.start()
   }
 
-  function adoptOutsideEdit() {
+  // Follows a change another program made to the open note. Some programs empty
+  // or remove a file just before writing it, so only a second look, a moment
+  // later, believes that the text is gone.
+  function adoptOutsideEdit(settled) {
     if (!onDisk || dirty || writing) return
     const now = readDisk()
-    if (now === null || now === base || now.trim() === "") return
-    base = now
-    text = now
-    textReplaced(true)
+    if (now === base) return
+    if (!settled && (now === null || now.trim() === "")) return settle.restart()
+    if (now === null) {
+      startNote()
+      tell("This note was deleted elsewhere")
+    } else {
+      base = now
+      text = now
+      textReplaced(true)
+    }
     refresh()
   }
+  Timer { id: settle; interval: 300; onTriggered: root.adoptOutsideEdit(true) }
 
   FileView {
     id: disk
@@ -250,7 +264,7 @@ Singleton {
     printErrors: false
     onSaved: root.saved()
     onSaveFailed: root.saveFailed()
-    onFileChanged: Qt.callLater(root.adoptOutsideEdit)
+    onFileChanged: Qt.callLater(root.adoptOutsideEdit, false)
   }
   Timer { id: saver; interval: 400; onTriggered: root.flush(false) }
 

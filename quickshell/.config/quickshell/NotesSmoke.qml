@@ -171,6 +171,49 @@ Scope {
       until("an outside edit shows up in the open note", () => NotesState.text === "changed by an editor", next)
     },
     next => {
+      Quickshell.execDetached(["truncate", "-s", "0", smoke.first])
+      until("a note emptied elsewhere is empty here too", () => NotesState.text === "" && NotesState.path === smoke.first, next)
+    },
+    next => {
+      writeElsewhere(smoke.first, "changed by an editor")
+      until("and fills again with it", () => NotesState.text === "changed by an editor", next)
+    },
+    next => {
+      let blanks = 0
+      const count = () => { if (NotesState.blank) ++blanks }
+      NotesState.textChanged.connect(count)
+      Quickshell.execDetached(["sh", "-c", 'rm -- "$1"; sleep 0.05; printf "saved in two steps" >"$1"', "sh", smoke.first])
+      until("an editor that removes the file before writing it is followed", () => NotesState.text === "saved in two steps", () => {
+        NotesState.textChanged.disconnect(count)
+        check("without the note going blank in between", blanks === 0 && NotesState.path === smoke.first)
+        next()
+      })
+    },
+    next => {
+      NotesState.newNote()
+      type("doomed")
+      NotesState.flush(true)
+      const doomed = NotesState.path
+      Quickshell.execDetached(["rm", "--", doomed])
+      until("a note deleted elsewhere closes", () => NotesState.text === "" && NotesState.status === "This note was deleted elsewhere", () => {
+        type("next")
+        NotesState.flush(true)
+        check("and typing does not bring it back", NotesState.path !== doomed && onDisk(doomed) === null && onDisk(NotesState.path) === "next")
+        NotesState.remove()
+        NotesState.open(smoke.first)
+        next()
+      })
+    },
+    next => {
+      NotesState.edited("")
+      NotesState.flush(true)
+      writeElsewhere(smoke.first, "filled by an editor")
+      NotesState.newNote()
+      check("a note filled elsewhere is not removed as empty", NotesState.removing.indexOf(smoke.first) === -1 && onDisk(smoke.first) === "filled by an editor")
+      NotesState.open(smoke.first)
+      next()
+    },
+    next => {
       type("x")
       writeElsewhere(smoke.first, "changed again")
       NotesState.flush(true)
