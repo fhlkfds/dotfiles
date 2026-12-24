@@ -202,9 +202,14 @@ Singleton {
     }
     if (!dirty) return
     // Always read first. It finds a file someone else wrote, and FileView
-    // silently skips a write equal to its last one until it has read again.
+    // silently skips a write equal to what it last wrote or read, so text the
+    // disk already holds counts as saved.
     const now = readDisk()
-    if (now !== null && now !== base && now !== text) {
+    if (now === text) {
+      sent = text
+      return saved()
+    }
+    if (now !== null && now !== base) {
       path = NotesLogic.variantPath(path, "mine", new Date())
       readDisk()
       onDisk = false
@@ -329,9 +334,23 @@ Singleton {
       return
     }
     try { notes = JSON.parse(raw) } catch (error) { return }
-    const kept = pins.filter(pin => notes.some(note => note.path === pin))
+    checkPins()
+  }
+
+  // Some programs remove a file just before writing it again, so a pin goes
+  // only when its note is still missing a second later.
+  property var missingSince: ({})
+  function checkPins() {
+    const now = Date.now()
+    const missing = {}
+    for (const pin of pins)
+      if (!notes.some(note => note.path === pin)) missing[pin] = missingSince[pin] ?? now
+    missingSince = missing
+    const kept = pins.filter(pin => !(now - missing[pin] >= 1000))
+    if (pins.some(pin => missing[pin] === now)) pinCheck.restart()
     if (kept.length !== pins.length) savePins(kept)
   }
+  Timer { id: pinCheck; interval: 1100; onTriggered: root.refresh() }
 
   function discard(oldPath, oldText) {
     notes = NotesLogic.without(notes, oldPath)

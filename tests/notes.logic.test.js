@@ -47,6 +47,7 @@ check("nothing found", hits("shelf zebra"), [])
 const saved = { path: "/n/a.md", mtime: 3, text: "new" }
 check("a saved note moves to the top once", logic.withSaved(notes, saved), [saved, notes[0]])
 check("a removed note is gone", logic.without(notes, "/n/b.md"), [notes[1]])
+check("the list keeps only the start of a huge note", logic.withSaved([], { path: "/n/c.md", mtime: 1, text: "x".repeat(150000) })[0].text.length, logic.MAX_TEXT)
 
 check("pins are read", logic.parsePins('["/n/a.md"]'), ["/n/a.md"])
 check("a missing file has no pins", logic.parsePins(""), [])

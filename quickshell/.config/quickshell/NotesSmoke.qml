@@ -302,6 +302,26 @@ Scope {
       })
     },
 
+    // Another program can write the very text that is waiting to be saved.
+    next => {
+      NotesState.newNote()
+      type("same")
+      const file = NotesState.path
+      writeElsewhere(file, "same")
+      NotesState.flush(false)
+      type(" more")
+      until("saving goes on when the disk already holds the text", () => onDisk(file) === "same more", () => {
+        writeElsewhere(NotesState.privateDir + "/" + file.split("/").pop(), "same more")
+        ctrl(Qt.Key_L)
+        check("so does moving onto an equal copy", NotesState.isPrivate && NotesState.status === "Private, saved")
+        type(" x")
+        until("and typing after it", () => onDisk(NotesState.path) === "same more x", () => {
+          NotesState.remove()
+          next()
+        })
+      })
+    },
+
     // Pins.
     next => {
       NotesState.open(smoke.first)
@@ -340,6 +360,40 @@ Scope {
         until("pins.json is back", () => onDisk(file + ".aside") === null && onDisk(file) !== null, () => {
           ctrl(Qt.Key_P)
           check("the same pin change works once the disk does", onDisk(file) === JSON.stringify([before[0], before[2]]) + "\n")
+          ctrl(Qt.Key_P)
+          next()
+        })
+      })
+    },
+
+    // Some programs remove a file just before writing it again.
+    next => {
+      NotesState.newNote()
+      const before = NotesState.pins
+      const file = before[2]
+      const words = onDisk(file)
+      Quickshell.execDetached(["rm", "--", file])
+      until("a pinned file is gone for a moment", () => onDisk(file) === null, () => {
+        NotesState.refresh()
+        until("and leaves the list", () => paths().indexOf(file) === -1, () => {
+          check("but keeps its pin", NotesState.pins.join() === before.join())
+          writeElsewhere(file, words)
+          until("and comes back by itself", () => paths().indexOf(file) !== -1 && cardTexts().indexOf(words) !== -1, () => {
+            check("still pinned", NotesState.pins.join() === before.join())
+            next()
+          })
+        })
+      })
+    },
+    next => {
+      const file = NotesState.pins[2]
+      const words = onDisk(file)
+      Quickshell.execDetached(["rm", "--", file])
+      until("a pinned file is gone for good", () => onDisk(file) === null, () => {
+        NotesState.refresh()
+        until("and loses its pin", () => NotesState.pins.length === 2 && NotesState.pins.indexOf(file) === -1, () => {
+          writeElsewhere(file, words)
+          NotesState.open(file)
           ctrl(Qt.Key_P)
           next()
         })

@@ -470,6 +470,7 @@
     "id": "trigger.notes",
     "icon": "󰎚",
     "label": "Quick notes",
+    "description": "Jot something down, or find an old note",
     "aliases": ["notes", "scratchpad"],
     "action": "quickshell ipc call notes toggle"
   },

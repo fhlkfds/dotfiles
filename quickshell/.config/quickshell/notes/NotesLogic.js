@@ -3,6 +3,8 @@
 // A note is { path, mtime, text }: where it lives says whether it is private,
 // and its file name is when it was started.
 var MAX_PINS = 3
+// How much of a note the list keeps, as in load.py.
+var MAX_TEXT = 100000
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 function pad(value, width) {
@@ -73,7 +75,8 @@ function without(notes, path) {
 }
 
 function withSaved(notes, saved) {
-  return [saved].concat(without(notes, saved.path))
+  var entry = { path: saved.path, mtime: saved.mtime, text: saved.text.slice(0, MAX_TEXT) }
+  return [entry].concat(without(notes, saved.path))
 }
 
 function parsePins(raw) {
@@ -88,7 +91,7 @@ function parsePins(raw) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    MAX_PINS: MAX_PINS, stamp: stamp, fileName: fileName, isInside: isInside,
+    MAX_PINS: MAX_PINS, MAX_TEXT: MAX_TEXT, stamp: stamp, fileName: fileName, isInside: isInside,
     variantPath: variantPath, title: title, preview: preview, age: age,
     matching: matching, without: without, withSaved: withSaved, parsePins: parsePins
   }
