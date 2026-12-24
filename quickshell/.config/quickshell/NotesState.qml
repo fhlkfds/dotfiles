@@ -148,8 +148,9 @@ Singleton {
     flush(true)
     if (dirty) return false
     // Read again: another program may have just filled a note emptied here.
-    if (onDisk && blank && readDisk()?.trim() === "") {
-      discard(path)
+    const left = onDisk && blank ? readDisk() : null
+    if (left?.trim() === "") {
+      discard(path, left)
       onDisk = false
     }
     return true
@@ -164,7 +165,7 @@ Singleton {
     const wasPinned = pinned
     path = dir + "/" + NotesLogic.fileName(from)
     const there = readDisk()
-    if (there !== null && there !== text || removing.indexOf(path) !== -1)
+    if (there !== null && there !== text || removing.some(old => old.path === path))
       path = NotesLogic.variantPath(path, "moved", new Date())
     onDisk = false
     base = ""
@@ -179,7 +180,7 @@ Singleton {
       return false
     }
     if (wasPinned && dir !== trashDir) savePins(pins.map(pin => pin === from ? path : pin))
-    discard(from)
+    discard(from, text)
     return true
   }
 
@@ -278,24 +279,37 @@ Singleton {
 
   Component.onCompleted: pins = NotesLogic.parsePins(pinsFile.text())
 
+  // Keeps the old pins if the disk refuses. Reads first for the same reason as
+  // flush: FileView skips a write equal to its last one, even one that failed.
   function savePins(next) {
+    const before = pins
+    pinsFile.reload()
+    pinsFile.waitForJob()
+    pinsFile.refused = false
     pins = next
     pinsFile.setText(JSON.stringify(next) + "\n")
+    if (!pinsFile.refused) return
+    pins = before
+    tell("Could not save the pins")
   }
 
   FileView {
     id: pinsFile
+    property bool refused: false
     path: root.stateDir + "/pins.json"
     blockLoading: true
     blockWrites: true
     atomicWrites: true
     printErrors: false
+    onSaveFailed: refused = true
   }
 
   // ---- the list ----
 
   // Bumped by every change made here, so a listing read before it is dropped.
   property int revision: 0
+  // Files on their way out, and what each held when that was decided:
+  // { path, text }.
   property var removing: []
   property bool refreshAgain: false
 
@@ -319,11 +333,11 @@ Singleton {
     if (kept.length !== pins.length) savePins(kept)
   }
 
-  function discard(oldPath) {
+  function discard(oldPath, oldText) {
     notes = NotesLogic.without(notes, oldPath)
     if (pins.indexOf(oldPath) !== -1) savePins(pins.filter(pin => pin !== oldPath))
     ++revision
-    removing = removing.concat([oldPath])
+    removing = removing.concat([{ path: oldPath, text: oldText }])
     removeNext()
   }
 
@@ -333,7 +347,8 @@ Singleton {
       if (refreshAgain) refresh()
       return
     }
-    remover.command = ["rm", "-f", "--", removing[0]]
+    remover.command = ["sh", "-c", remover.script, "sh", removing[0].path]
+    remover.stdinEnabled = true
     remover.running = true
   }
 
@@ -347,9 +362,22 @@ Singleton {
 
   Process {
     id: remover
+    // Another program can save the file up to the last moment. Renaming it first
+    // settles which version this is, and only the expected text is deleted.
+    // Anything else goes back (exit 3), unless a newer file took the name.
+    readonly property string script: `
+      aside="$1.removing"
+      if ! mv -T -- "$1" "$aside"; then [ ! -e "$1" ]; exit; fi
+      if cmp -s -- "$aside" -; then rm -f -- "$aside"; exit; fi
+      mv -nT -- "$aside" "$1"
+      exit 3`
+    onStarted: {
+      write(root.removing[0].text)
+      stdinEnabled = false
+    }
     onExited: code => {
       if (code !== 0) {
-        root.tell("Could not remove the old copy")
+        root.tell(code === 3 ? "Changed elsewhere, so both copies were kept" : "Could not remove the old copy")
         root.refreshAgain = true
       }
       root.removing = root.removing.slice(1)

@@ -209,7 +209,7 @@ Scope {
       NotesState.flush(true)
       writeElsewhere(smoke.first, "filled by an editor")
       NotesState.newNote()
-      check("a note filled elsewhere is not removed as empty", NotesState.removing.indexOf(smoke.first) === -1 && onDisk(smoke.first) === "filled by an editor")
+      check("a note filled elsewhere is not removed as empty", !NotesState.removing.some(old => old.path === smoke.first) && onDisk(smoke.first) === "filled by an editor")
       NotesState.open(smoke.first)
       next()
     },
@@ -271,6 +271,37 @@ Scope {
         && onDisk(last) === "second idea" && paths().filter(path => path.indexOf(smoke.second.split("/").pop().slice(0, 21)) !== -1).length === 1, next)
     },
 
+    // The test's mv waits while this file says "wait", so these writes always land
+    // before the removal.
+    next => {
+      NotesState.newNote()
+      type("ours")
+      NotesState.flush(true)
+      const raced = NotesState.path
+      const hold = NotesState.stateDir + "/hold"
+      writeElsewhere(hold, "wait")
+      ctrl(Qt.Key_L)
+      writeElsewhere(raced, "newer")
+      writeElsewhere(hold, "go")
+      until("moving a note keeps a save made meanwhile", () => NotesState.removing.length === 0, () => {
+        check("with its text", onDisk(raced) === "newer" && onDisk(NotesState.path) === "ours")
+        check("and says it kept both", NotesState.status === "Changed elsewhere, so both copies were kept")
+        NotesState.remove()
+        NotesState.open(raced)
+        NotesState.edited("")
+        writeElsewhere(hold, "wait")
+        NotesState.newNote()
+        writeElsewhere(raced, "newest")
+        writeElsewhere(hold, "go")
+        until("removing an empty note does too", () => NotesState.removing.length === 0, () => {
+          check("with its text", onDisk(raced) === "newest")
+          NotesState.open(raced)
+          NotesState.remove()
+          next()
+        })
+      })
+    },
+
     // Pins.
     next => {
       NotesState.open(smoke.first)
@@ -295,9 +326,29 @@ Scope {
       next()
     },
 
+    next => {
+      const file = NotesState.stateDir + "/pins.json"
+      const before = NotesState.pins
+      Quickshell.execDetached(["sh", "-c", 'mv -- "$1" "$1.aside" && mkdir -- "$1" && touch -- "$1.ready"', "sh", file])
+      until("pins.json cannot be written", () => onDisk(file + ".ready") !== null, () => {
+        NotesState.open(before[1])
+        ctrl(Qt.Key_P)
+        ctrl(Qt.Key_P)
+        check("a pin the disk refused is put back", JSON.stringify(NotesState.pins) === JSON.stringify(before))
+        check("and says the pins were not saved", NotesState.status === "Could not save the pins")
+        Quickshell.execDetached(["sh", "-c", 'rmdir -- "$1" && mv -- "$1.aside" "$1"', "sh", file])
+        until("pins.json is back", () => onDisk(file + ".aside") === null && onDisk(file) !== null, () => {
+          ctrl(Qt.Key_P)
+          check("the same pin change works once the disk does", onDisk(file) === JSON.stringify([before[0], before[2]]) + "\n")
+          ctrl(Qt.Key_P)
+          next()
+        })
+      })
+    },
+
     // Delete, and a disk that refuses.
     next => {
-      NotesState.open(NotesState.pins[1])
+      NotesState.open(NotesState.pins.find(pin => onDisk(pin) === "one"))
       const old = NotesState.path
       const name = old.split("/").pop()
       ctrl(Qt.Key_Delete)

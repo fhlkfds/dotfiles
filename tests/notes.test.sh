@@ -63,6 +63,20 @@ print(" ".join(note["path"].rsplit("/", 1)[1] for note in json.load(sys.stdin)))
 status=0
 "$load" "$shared" >/dev/null 2>&1 || status=$?
 [[ $status == 2 ]] || fail "load.py exits $status on bad arguments, not 2"
+python3 - "$test_root/load/many" <<'PY'
+import pathlib, sys
+folder = pathlib.Path(sys.argv[1])
+folder.mkdir()
+for n in range(100):
+    (folder / f"{n:03}.md").write_text(f"note {n}\n" + "x" * 150_000)
+PY
+"$load" "$test_root/load/many" "$test_root/load/none" | python3 -c '
+import json, sys
+notes = json.load(sys.stdin)
+total = sum(len(note["text"]) for note in notes)
+assert len(notes) == 100 and all(note["text"].startswith("note ") for note in notes), "a note is missing"
+assert len(notes[0]["text"]) == 100_000, "the newest note is cut short"
+assert total <= 2_100_000, f"{total} characters for the shell to parse"' || fail 'load.py does not bound what it prints'
 printf 'ok: load.py\n'
 
 if ! command -v quickshell >/dev/null 2>&1; then
@@ -81,8 +95,14 @@ run_smoke() {
     quickshell -p "$shell_dir/NotesSmoke.qml" >"$log" 2>&1
 }
 
+# An mv that the smoke can hold, to save a file while its removal is on the way.
+mkdir "$test_root/held"
+printf '#!/bin/sh\nwhile grep -qs wait "%s"; do sleep 0.01; done\nexec %s "$@"\n' \
+  "$test_root/smoke/state/hold" "$(command -v mv)" >"$test_root/held/mv"
+chmod +x "$test_root/held/mv"
+
 log="$test_root/smoke.log"
-(run_smoke "$test_root/smoke" "$log" timeout 40) || true
+(run_smoke "$test_root/smoke" "$log" PATH="$test_root/held:$PATH" timeout 40) || true
 if grep -Fq 'FAIL' "$log"; then
   grep -F 'FAIL' "$log" >&2
   fail 'NotesSmoke.qml reported a failing assertion'

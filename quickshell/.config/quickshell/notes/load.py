@@ -14,9 +14,13 @@ import sys
 
 # The panel searches this much of each note. Opening one reads the whole file.
 MAX_TEXT = 100_000
+# The shell parses the whole list at once, so past this much text the older
+# notes come with only their first lines.
+MAX_TOTAL = 2_000_000
+FIRST_LINES = 300
 
 
-def read_notes(folder):
+def find_notes(folder):
     try:
         entries = list(os.scandir(folder))
     except FileNotFoundError:
@@ -25,13 +29,27 @@ def read_notes(folder):
         if entry.name.startswith(".") or not entry.name.endswith(".md"):
             continue
         try:
-            if not entry.is_file():
-                continue
-            with open(entry.path, encoding="utf-8", errors="replace") as handle:
-                text = handle.read(MAX_TEXT)
-            yield {"path": entry.path, "mtime": entry.stat().st_mtime_ns // 1_000_000, "text": text}
+            if entry.is_file():
+                yield entry.stat().st_mtime_ns, entry.path
         except OSError as error:
-            print(f"notes: skipped {entry.path}: {error.strerror}", file=sys.stderr)
+            skipped(entry.path, error)
+
+
+def read_notes(found):
+    left = MAX_TOTAL
+    for mtime, path in found:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read(max(FIRST_LINES, min(MAX_TEXT, left)))
+        except OSError as error:
+            skipped(path, error)
+            continue
+        left -= len(text)
+        yield {"path": path, "mtime": mtime // 1_000_000, "text": text}
+
+
+def skipped(path, error):
+    print(f"notes: skipped {path}: {error.strerror}", file=sys.stderr)
 
 
 def main(argv):
@@ -42,9 +60,8 @@ def main(argv):
     os.makedirs(shared, exist_ok=True)
     os.makedirs(state, mode=0o700, exist_ok=True)
     os.chmod(state, 0o700)
-    notes = [*read_notes(shared), *read_notes(os.path.join(state, "private"))]
-    notes.sort(key=lambda note: note["mtime"], reverse=True)
-    json.dump(notes, sys.stdout)
+    found = [*find_notes(shared), *find_notes(os.path.join(state, "private"))]
+    json.dump(list(read_notes(sorted(found, reverse=True))), sys.stdout)
     return 0
 
 

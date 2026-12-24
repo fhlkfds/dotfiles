@@ -52,7 +52,7 @@ Preconditions:
 - FileView skips a `setText` equal to its last one until it has read the file
   again, and sends no signal. `NotesState.flush` reads before every save for
   that reason.
-- A crash can leave a half-written `<note>.md.XXXXXX` in the folder. The list
-  ignores it.
+- A crash can leave a half-written `<note>.md.XXXXXX`, or a `<note>.md.removing`
+  that was about to be deleted, in the folder. The list ignores both.
 - `$V shot` copies `quickshell/.config/quickshell/` when the shot runs. Re-run
   it after every edit.

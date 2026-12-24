@@ -11,6 +11,15 @@ GlobalShortcut {
   property var notesState: NotesState
   property var hyprland: Hyprland
 
+  // Notes opens on top of the other two, so close them. Otherwise Super+Q would
+  // close the one underneath first.
+  readonly property bool notesVisible: notesState.panelVisible
+  onNotesVisibleChanged: {
+    if (!notesVisible) return
+    modesState.close()
+    timerState.close()
+  }
+
   name: "close-window"
   description: "close window"
   onPressed: closeWindow()

@@ -68,6 +68,14 @@ Scope {
     shortcut.closeWindow()
     check("Super+Q dismisses the notes panel", !notes.panelVisible && notes.closes === 1)
     check("notes panel keeps the underlying window open", compositor.requests.length === 0)
+    timer.panelVisible = true
+    notes.panelVisible = true
+    shortcut.closeWindow()
+    check("Super+Q dismisses notes opened over the timer", !notes.panelVisible && !timer.panelVisible)
+    notes.panelVisible = true
+    timer.panelVisible = true
+    shortcut.closeWindow()
+    check("Super+Q dismisses only the timer opened over notes", !timer.panelVisible && notes.panelVisible)
     console.log(failures === 0 ? "ok: close window shortcut" : "FAIL: close window shortcut")
     Qt.quit()
   }

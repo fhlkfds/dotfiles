@@ -456,7 +456,8 @@ Press one key, type a thought, press Escape. It is saved as you type.
 - **In the panel:** `Ctrl+F` searches every note (Enter opens the hit),
   `Ctrl+Up` and `Ctrl+Down` move through the list, `Ctrl+N` starts a new note,
   `Ctrl+P` pins, `Ctrl+L` makes the note private or shared again, and
-  `Ctrl+Delete` deletes it.
+  `Ctrl+Delete` deletes it. Search reads the newest 2 million characters. For
+  notes older than that, it reads only the first 300 characters.
 - **Menu:** lmenu (`SUPER+SHIFT+A`), Trigger → Quick notes. Scripts can run
   `quickshell ipc call notes toggle`.
 - **Where they live:** one Markdown file per note in
