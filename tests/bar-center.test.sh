@@ -33,6 +33,11 @@ if grep -rnE '\bIsland(State|Glance|Panel|PanelContent|Logic)\b|island/' \
   fail 'quickshell still references the removed island glance'
 fi
 
+# A menu opens on the monitor whose bar was clicked. A text check, because CI
+# has no compositor with two screens.
+grep -Eq '^ *screen: root\.anchorItem\.QsWindow' "$shell_dir/BarMenu.qml" \
+  || fail 'BarMenu.qml leaves the choice of monitor to the compositor'
+
 if ! command -v quickshell >/dev/null 2>&1; then
   printf 'skip: quickshell is not installed, BarCenterSmoke.qml not run\n'
 elif ! command -v dbus-run-session >/dev/null 2>&1; then

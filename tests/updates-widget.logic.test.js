@@ -22,13 +22,12 @@ function fixture(stale = false) {
   const root = {
     packages: PACKAGES, repoCount: 2, aurCount: 3, totalCount: 5,
     stale, updating: true, queuedScope: "", lastAttempt: 0, lastSuccess: 0,
-    minRefreshGap: 600000, notifications: [], sent: [], scripts: "/scripts",
-    panelVisible: true, runLoaded: false, run: {},
+    minRefreshGap: 600000, notifications: [], scripts: "/scripts",
+    panelVisible: true, run: {},
     get view() { return Logic.view(this.run, this.totalCount); },
     get running() { return Logic.isRunning(this.view); },
     get ended() { return Logic.isEnded(this.view); },
-    notify(message) { this.notifications.push(message); },
-    send(message) { this.sent.push(message); }
+    notify(message) { this.notifications.push(message); }
   };
   const context = {
     root, Logic, countProc: { running: false }, updateProc: { running: false },
@@ -164,7 +163,6 @@ feed(whole, {});
 assert.equal(whole.root.view, "choose");
 feed(whole, state("auth", { auth: { needed: true, error: "" } }));
 assert.equal(whole.root.view, "auth");
-assert.equal(whole.root.sent.length, 0, "a run seen from its start needs no check");
 feed(whole, state("install", { done: 2 }));
 assert.equal(whole.root.view, "run");
 whole.root.handleRun("{\"phase\": \"ins");
@@ -190,10 +188,9 @@ for (const result of ["cancel", "fail"]) {
   assert.equal(part.root.view, "choose");
 }
 
-// A shell started while a run is going asks whether the runner still lives.
+// The runner hung up while its file still says it is working.
 const late = fixture();
 feed(late, state("install", { done: 1 }));
-assert.equal(late.root.sent.length, 1);
 late.root.dismiss();
 assert.equal(late.root.view, "run", "a run in progress cannot be dismissed");
 late.root.handleNoAnswer();

@@ -24,6 +24,9 @@ PanelWindow {
   // the menu is up (a counter ticking); the menu holds still.
   property real centre: 0
 
+  // Without this the compositor picks the screen, which need not be the one
+  // whose bar was clicked.
+  screen: root.anchorItem.QsWindow.window?.screen ?? null
   visible: root.open
   anchors { top: true; bottom: true; left: true; right: true }
   margins.top: Theme.barHeight

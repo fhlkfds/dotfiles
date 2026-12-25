@@ -43,7 +43,6 @@ Singleton {
   property double lastSuccess: 0
 
   // --- the run ------------------------------------------------------------------
-  property bool runLoaded: false
   property var run: ({})      // state.json of arch-update-run, {} when there is none
   readonly property string view: Logic.view(root.run, root.totalCount)
   readonly property bool running: Logic.isRunning(root.view)
@@ -140,9 +139,8 @@ Singleton {
   // Over a private socket and never as an argument: command lines are readable
   // by every program on the machine.
   function send(message) {
-    socket.pending = JSON.stringify(message) + "\n"
-    socket.connected = false
-    socket.connected = true
+    socket.write(JSON.stringify(message) + "\n")
+    socket.flush()
   }
 
   function dismiss() {
@@ -160,12 +158,7 @@ Singleton {
       return // being replaced; the watch fires again
     }
     const wasRunning = root.running
-    const first = !root.runLoaded
-    root.runLoaded = true
     root.run = next
-    // A run that this shell did not see start: make sure it is still there.
-    if (first && root.running)
-      root.send({ cmd: "hello" })
     if (wasRunning && root.ended)
       root.settle()
   }
@@ -183,7 +176,7 @@ Singleton {
 
   // The runner is gone but its file still says it is working: it was killed.
   // Nothing else will ever finish that file. Read it once more first, because
-  // the run may have ended in the moment before we called.
+  // a run that ends normally hangs up too.
   function handleNoAnswer() {
     stateFile.reload()
     lostTimer.restart()
@@ -348,36 +341,20 @@ Singleton {
     onExited: stateFile.path = root.runDir + "/state.json"
   }
 
+  // Held open for as long as a run goes. The runner listens before it first
+  // says it is running, so no connection means that it is gone.
   Socket {
     id: socket
-    property string pending: ""
     path: root.runDir + "/socket"
-    onConnectedChanged: {
-      if (!connected || pending === "")
-        return
-      write(pending)
-      flush()
-      pending = ""
-      hangUp.restart()
-    }
-    onError: {
-      if (pending === "")
-        return
-      pending = ""
-      root.handleNoAnswer()
-    }
+    connected: root.running
+    onConnectedChanged: if (!connected && root.running) root.handleNoAnswer()
+    onError: if (root.running) root.handleNoAnswer()
   }
 
   Timer {
     id: lostTimer
     interval: 400
     onTriggered: root.handleLostRun()
-  }
-
-  Timer {
-    id: hangUp
-    interval: 300
-    onTriggered: socket.connected = false
   }
 
   Timer {

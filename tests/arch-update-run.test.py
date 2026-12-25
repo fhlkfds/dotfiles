@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -285,7 +286,8 @@ class ArchUpdateRun(unittest.TestCase):
         starting = subprocess.Popen([RUNNER, "start"], env=self.env)
         while not (self.root / "run/state.json").exists():
             pass
-        self.send(cmd="hello")
+        with socket.socket(socket.AF_UNIX) as shell:
+            shell.connect(str(self.root / "run/socket"))
         self.assertEqual(starting.wait(10), 0)
         self.answer()
         self.assertEqual(self.finished()["result"], "ok")
@@ -304,6 +306,53 @@ class ArchUpdateRun(unittest.TestCase):
         state = self.finished()
         self.assertEqual(state["result"], "ok")
         self.assertEqual(self.changed(state), recorded("success"))
+
+    @unittest.skipUnless(shutil.which("quickshell"), "quickshell not installed")
+    def test_shell_notices_a_killed_runner(self):
+        """The shell sees the run start, so only its connection can tell it."""
+        self.pending_from("success")
+        home = self.root / "home"
+        home.mkdir()
+        log = self.root / "shell.log"
+        with log.open("w") as out:
+            shell = subprocess.Popen(
+                ["quickshell", "-p", REPO / "quickshell/.config/quickshell/UpdatesRunSmoke.qml"],
+                env={**self.env, "HOME": str(home), "XDG_RUNTIME_DIR": str(home),
+                     "QT_QPA_PLATFORM": "offscreen"},
+                stdout=out, stderr=subprocess.STDOUT)
+        self.addCleanup(shell.wait)
+        self.addCleanup(shell.kill)
+
+        def seen(view, count=1):
+            end = time.time() + 20
+            while log.read_text().count(f"view: {view}") < count:
+                self.assertLess(time.time(), end, f"never showed {view}:\n{log.read_text()}")
+                time.sleep(0.02)
+
+        seen("")
+        self.start("success", FAKE_DELAY="30")
+        self.wait("the first package", lambda s: s["phase"] == "install")
+        seen("run")
+        time.sleep(1)  # well past anything the shell does at the start of a run
+        os.kill(self.runner_pid(), signal.SIGKILL)
+        seen("fail The update process stopped without saying why.")
+        self.assertEqual(self.finished()["result"], "fail")
+
+        # Trying again has to reach the new runner.
+        (self.root / "args.sudo-ok").unlink()
+        self.start("success", FAKE_DELAY="0")
+        seen("auth", 2)
+        seen("ok")
+
+    def runner_pid(self):
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                if (str(RUNNER).encode() in (proc / "cmdline").read_bytes()
+                        and str(self.root).encode() in (proc / "environ").read_bytes()):
+                    return int(proc.name)
+            except OSError:
+                pass
+        self.fail("the runner is not there")
 
     def wait_for_state_file(self):
         end = time.time() + 5
