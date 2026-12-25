@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# sudo that asks through the update panel. yay's --sudoloop runs a plain
+# "sudo -v" and ignores --sudoflags, so it would ask in the hidden terminal and
+# wait there forever. Giving yay this as its sudo covers every call.
+set -euo pipefail
+
+exec sudo -A "$@"

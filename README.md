@@ -1322,9 +1322,31 @@ in `workspaces/WorkspacesLogic.js`; validate with
 ### Bar centre
 
 The centre island holds the clock, pinned to the screen centre, with the
-indicator row to its left. It never pops out: track changes and videos stay
-in the media panel and dashboard, and notifications keep their card in the
-top-right stack. Validate with `bash tests/bar-center.test.sh`.
+recording dot to its left and the timer and update count to its right. It never
+pops out: track changes and videos stay in the media panel and dashboard, and
+notifications keep their card in the top-right stack. Click the clock or the
+weather for the dashboard: calendar, forecast, what is playing and how busy the
+machine is. Opening it starts no program. **Change** on the weather card
+searches for another city, and **Set as default** keeps it after a restart.
+Validate with `bash tests/bar-center.test.sh` and `bash tests/dashboard-panel.test.sh`.
+
+### System update panel
+
+The update count opens a panel under itself. Pick pacman, AUR or both, type the
+sudo password there, and follow the upgrade package by package. Hover the count
+for old and new versions without opening anything.
+
+`hypr/.config/hypr/scripts/arch-update-run` does the upgrade in its own session,
+so it finishes even if the shell is restarted halfway; the panel picks it up
+again. The result comes from `pacman.log` and the exit code together, because
+yay can exit 0 after a half-finished upgrade. The password goes from the panel
+through a private socket in `$XDG_RUNTIME_DIR` to `arch-update-askpass`, and is
+never on a command line or in a file. `arch-updates update` still runs the
+upgrade in a terminal.
+
+Preview a run with `arch-update-run start --dry-run`. Validate with
+`python3 tests/arch-update-run.test.py`, `bash tests/arch-updates.test.sh` and
+`bash tests/updates-widget.test.sh`.
 
 ## What's Included
 

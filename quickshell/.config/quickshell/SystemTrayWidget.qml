@@ -13,7 +13,6 @@ import "tray/TrayAppsLogic.js" as TrayApps
 Row {
   id: root
   required property var parentWindow
-  property real barScale: 1.0
   // The smoke swaps in fake items, apps and compositor; the bar uses the
   // real tray and Hyprland.
   property var items: SystemTray.items
@@ -23,8 +22,7 @@ Row {
   // (A plain array, as the smoke passes, has a .values() method of its own.)
   readonly property var shownItems: TrayApps.visibleItems(
     Array.isArray(root.items) ? root.items : (root.items ? root.items.values : []), root.pinnedApps)
-  function s(n) { return Theme.fs(n * root.barScale) }
-  spacing: root.s(2)
+  spacing: Theme.fs(2)
 
   // One place for click routing, so the smoke can test it without a pointer.
   // Left click focuses the app's window when it has one. Right click, or a
@@ -61,15 +59,15 @@ Row {
     Item {
       id: slot
       required property var modelData
-      implicitWidth: root.s(26)
-      implicitHeight: root.s(26)
+      implicitWidth: Theme.fs(26)
+      implicitHeight: Theme.barHeight
 
       // `icon` is already an image URL (theme name, file or pixmap). Passing
       // it through Quickshell.iconPath again breaks every themed icon.
       Image {
         anchors.centerIn: parent
-        width: root.s(16)
-        height: root.s(16)
+        width: Theme.fs(16)
+        height: Theme.fs(16)
         sourceSize.width: width
         sourceSize.height: height
         source: slot.modelData.icon

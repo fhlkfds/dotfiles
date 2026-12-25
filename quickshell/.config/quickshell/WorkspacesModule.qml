@@ -5,11 +5,8 @@ import "workspaces/WorkspacesLogic.js" as WorkspacesLogic
 Row {
   id: root
 
-  // Bar chrome scale, passed down from Bar.qml. Kept separate from Theme.fs so
-  // the bar can be sized independently of the panels and of GTK text scaling.
-  property real barScale: 1.0
-  function s(n) { return Theme.fs(n * root.barScale) }
-  spacing: root.s(4)
+  // Width of one badge's click area. The badge itself is a little smaller.
+  property real cellWidth: Theme.fs(28)
 
   property var workspaceList: Hyprland.workspaces ? Hyprland.workspaces.values : []
   property var focusedWorkspaceId: Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : null
@@ -20,25 +17,31 @@ Row {
     id: cells
     model: root.ids
 
-    Rectangle {
+    // As tall as the bar, so the very top row of the screen still clicks.
+    Item {
       id: cell
-      width: root.s(26)
-      height: root.s(26)
-      radius: root.s(5)
       readonly property bool isFocused: root.focusedWorkspaceId === modelData
-      // Theme roles rather than fixed colours, so the badges read on light
-      // themes as well as dark ones.
-      readonly property color textColor: isFocused ? Theme.onAccent : Theme.text
-      color: isFocused ? Theme.accent : "transparent"
+      readonly property color color: badge.color
+      implicitWidth: root.cellWidth
+      implicitHeight: Theme.barHeight
+
+      Rectangle {
+        id: badge
+        anchors.centerIn: parent
+        width: root.cellWidth - Theme.fs(4)
+        height: width
+        radius: width / 2
+        color: cell.isFocused ? Theme.accent : "transparent"
+      }
 
       // The workspace number. Ids above 9 are two digits and still fit the cell.
       Text {
         anchors.centerIn: parent
         text: String(modelData)
         font.family: Theme.uiFamily
-        font.pixelSize: root.s(12)
-        font.bold: true
-        color: cell.textColor
+        font.pixelSize: Theme.fs(12)
+        font.bold: cell.isFocused
+        color: cell.isFocused ? Theme.accentInk : Theme.barDim
       }
 
       MouseArea {

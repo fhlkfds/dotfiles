@@ -13,7 +13,6 @@ import "tray/TrayAppsLogic.js" as TrayApps
 Row {
   id: root
 
-  property real barScale: 1.0
   property var apps: []
   // Tray menus open against the bar window. The smoke swaps in fakes for the
   // window, tray, compositor and launch.
@@ -25,7 +24,6 @@ Row {
     Quickshell.execDetached([Quickshell.env("HOME") + "/.config/hypr/scripts/app-widget",
                              app.desktopId, app.wmClass])
   }
-  function s(n) { return Theme.fs(n * root.barScale) }
 
   // One place for click routing, so the smoke can test it without a pointer.
   function click(app, button, anchor) {
@@ -91,14 +89,14 @@ Row {
       id: appItem
       required property var modelData
       readonly property var app: modelData
-      implicitWidth: root.s(28)
-      implicitHeight: root.s(28)
+      implicitWidth: Theme.fs(28)
+      implicitHeight: Theme.barHeight
 
       Image {
         id: icon
         anchors.centerIn: parent
-        width: root.s(18)
-        height: root.s(18)
+        width: Theme.fs(18)
+        height: Theme.fs(18)
         source: Quickshell.iconPath(appItem.app.icon)
         fillMode: Image.PreserveAspectFit
       }
@@ -109,7 +107,7 @@ Row {
         text: String.fromCodePoint(0xf02c7) // md-application-outline
         color: Theme.textMuted
         font.family: Theme.glyphFamily
-        font.pixelSize: root.s(17)
+        font.pixelSize: Theme.fs(17)
       }
 
       HoverHandler { id: hover }
@@ -126,9 +124,9 @@ Row {
         anchor.item: appItem
         anchor.edges: Edges.Bottom
         anchor.gravity: Edges.Bottom
-        anchor.margins.top: root.s(6)
-        implicitWidth: nameLabel.implicitWidth + root.s(16)
-        implicitHeight: nameLabel.implicitHeight + root.s(8)
+        anchor.margins.top: Theme.fs(6)
+        implicitWidth: nameLabel.implicitWidth + Theme.fs(16)
+        implicitHeight: nameLabel.implicitHeight + Theme.fs(8)
 
         Rectangle {
           anchors.fill: parent
@@ -144,7 +142,7 @@ Row {
           text: appItem.app.name
           color: Theme.text
           font.family: Theme.uiFamily
-          font.pixelSize: root.s(12)
+          font.pixelSize: Theme.fs(12)
         }
       }
     }

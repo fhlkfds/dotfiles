@@ -261,16 +261,17 @@ SH
   if ! grep -Fxq 'set off=00:03' "$FIXTURE_CALLS" || ! grep -Fxq 'set on=23:57' "$FIXTURE_CALLS"; then
     fail "the panel did not send its time changes: $(<"$FIXTURE_CALLS")"
   fi
-  # PanelWindow needs a Wayland backend; the fixture never shows the panel.
-  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
-    panel_log="$test_root/panel.log"
-    NIGHT_LIGHT_SCHEDULE_BIN="$test_root/bin/schedule-fixture" \
-      timeout 30 quickshell -p "$qs_root/NightLightPanelSmoke.qml" >"$panel_log" 2>&1 || true
-    grep -Fq 'ok: night-light panel compiles' "$panel_log" ||
-      { sed -n '1,80p' "$panel_log" >&2; fail 'NightLightPanel.qml does not compile'; }
-  else
-    printf 'skip: no Wayland display; NightLightPanel.qml was not compiled\n'
+  : >"$FIXTURE_CALLS"
+  panel_log="$test_root/panel.log"
+  NIGHT_LIGHT_SCHEDULE_BIN="$test_root/bin/schedule-fixture" HOME="$test_root" QT_QPA_PLATFORM=offscreen \
+    timeout 30 quickshell -p "$qs_root/NightLightPanelSmoke.qml" >"$panel_log" 2>&1 || true
+  if grep -Fq 'FAIL' "$panel_log" || ! grep -Fq 'ok: Night light menu' "$panel_log"; then
+    sed -n '1,80p' "$panel_log" >&2
+    fail 'the Night light menu shows or sends the wrong thing'
   fi
+  # Read once when the shell starts, not when the menu opens.
+  [[ $(grep -Fc 'status --json' "$FIXTURE_CALLS") -eq 1 ]] ||
+    fail "opening the Night light menu started a process: $(<"$FIXTURE_CALLS")"
 else
   printf 'skip: quickshell is not installed; ran the backend checks only\n'
 fi

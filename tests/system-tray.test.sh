@@ -20,8 +20,8 @@ fail() {
 
 # The tray must sit in the right-hand island and get the bar window, which its
 # menus open against.
-awk '/id: trayIsland/ { inside = 1 } inside && /^        }/ { exit } inside' "$bar" \
-  | grep -Eq 'SystemTrayWidget \{ parentWindow: panel;' \
+tray_island=$(awk '/id: trayIsland/ { inside = 1 } inside && /^        }/ { exit } inside' "$bar")
+grep -Eq 'SystemTrayWidget \{ parentWindow: panel\b' <<<"$tray_island" \
   || fail 'SystemTrayWidget is not in the trayIsland of Bar.qml'
 
 # Tray menus are platform menus, which need Quickshell in QApplication mode.
@@ -36,11 +36,9 @@ fi
 
 # Pinned apps draw in the launcher, so the tray must be told which they are,
 # or Spotify shows twice.
-awk '/id: trayIsland/ { inside = 1 } inside && /^        }/ { exit } inside' "$bar" \
-  | grep -Eq 'SystemTrayWidget \{[^}]*pinnedApps: appLauncher\.apps' \
+grep -Eq 'SystemTrayWidget \{[^}]*pinnedApps: appLauncher\.apps' <<<"$tray_island" \
   || fail 'SystemTrayWidget is not given the launcher'"'"'s pinned apps'
-awk '/id: trayIsland/ { inside = 1 } inside && /^        }/ { exit } inside' "$bar" \
-  | grep -Eq 'AppLauncher \{ id: appLauncher; parentWindow: panel;' \
+grep -Eq 'AppLauncher \{ id: appLauncher; parentWindow: panel\b' <<<"$tray_island" \
   || fail 'AppLauncher lacks its id or the bar window for tray menus'
 
 # A click on an app icon is the hot path: focusing is an in-process dispatch,

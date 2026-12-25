@@ -33,6 +33,7 @@ FloatingWindow {
     leftEdge: 200
     rightEdge: 1400
     Rectangle { width: 40; height: 20; color: Theme.accent }
+    trailing: Rectangle { width: 60; height: 20; color: Theme.accent }
   }
 
   // The left neighbour reaches past the centre's natural left edge.
@@ -70,7 +71,7 @@ FloatingWindow {
         check("clock sits at the bar centre", Math.abs(window.restCentre - window.width / 2) < 0.5)
         check("capsule wraps the indicators and the clock",
               roomy.capsule.x < roomy.clock.x - 40
-              && roomy.capsule.x + roomy.capsule.width > roomy.clock.x + roomy.clock.width)
+              && roomy.capsule.x + roomy.capsule.width > roomy.clock.x + roomy.clock.width + 60)
         check("capsule keeps the island height", roomy.capsule.height === Theme.barIslandHeight)
         check("capsule stays clear of the neighbouring islands", window.clearOf(roomy))
         check("a crowded bar shifts the clock right", window.clockCentre(crowded) > window.width / 2)

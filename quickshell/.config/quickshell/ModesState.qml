@@ -27,7 +27,7 @@ Singleton {
     // badge is optional short text drawn beside the glyph in the bar pill.
     // DND carries one because the bell glyph alone is easy to miss.
     "do-not-disturb": { label: "Do not disturb", glyph: String.fromCodePoint(0xf0a91), badge: "DND", detail: "Hide toasts, preserve history" },
-    "stay-awake": { label: "Stay awake", glyph: String.fromCodePoint(0xf0f2e), detail: "No screensaver, screen off, lock or sleep" },
+    "stay-awake": { label: "Always on display", glyph: String.fromCodePoint(0xf0f2e), detail: "No screensaver, screen off, lock or sleep" },
     "screensaver-auto": { label: "Automatic screensaver", glyph: String.fromCodePoint(0xf06a9), detail: "Run after configured inactivity" }
   })
 
@@ -46,7 +46,6 @@ Singleton {
     }
     panelScreen = screenName
     panelVisible = true
-    refresh()
   }
 
   function close() { panelVisible = false }
@@ -67,11 +66,11 @@ Singleton {
   function timed(name, duration) { return invoke(["enable", name, "--for", duration]) }
   function screensaver() { invoke(["action", "screensaver"]) }
 
-  // "18:30" for an expires_at in epoch seconds; adds the weekday past today.
+  // "6:30 PM" for an expires_at in epoch seconds; adds the weekday past today.
   function clockTime(epochSeconds) {
     const end = new Date(epochSeconds * 1000)
     const sameDay = end.toDateString() === new Date().toDateString()
-    return Qt.formatDateTime(end, sameDay ? "HH:mm" : "ddd HH:mm")
+    return Qt.formatDateTime(end, sameDay ? "h:mm AP" : "ddd h:mm AP")
   }
 
   function applyStatus(text) {
@@ -90,7 +89,7 @@ Singleton {
     }
   }
 
-  // One-shot status for immediate feedback after an action or panel open.
+  // One-shot status for immediate feedback after an action.
   Process {
     id: statusProc
     command: [root.executable, "status", "--json"]

@@ -216,8 +216,8 @@ directory, and the repo is read-only. To add a shot, write
 - `quickshell` warns that it was built against an older Qt (6.11.2 against
   6.12.0 when this skill was written). It is a packaging warning, not a test
   failure. Mention it if a smoke crashes.
-- **PanelWindow smokes can't run headless.** `KeybindsSmoke`, `ModesSmoke`,
-  `LmenuPanelSmoke` and `NightLightPanelSmoke` stop with
+- **PanelWindow smokes can't run headless.** `KeybindsSmoke` and
+  `LmenuPanelSmoke` stop with
   `No PanelWindow backend loaded`: they need a Wayland layer-shell backend.
   They FAIL here. CI waives that error only for
   `tests/keybinds-collector.test.py` (`.github/workflows/ci.yml:133`), and

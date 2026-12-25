@@ -18,8 +18,22 @@ fail() {
 
 node "$repo_root/tests/updates-widget.logic.test.js" "$state"
 
+node "$repo_root/tests/theme-contrast.logic.test.js"
+
+if command -v quickshell >/dev/null; then
+  home=$(mktemp -d)
+  trap 'rm -rf "$home"' EXIT
+  mkdir -p "$home/run"
+  output=$(HOME="$home" XDG_RUNTIME_DIR="$home/run" QT_QPA_PLATFORM=offscreen timeout 30 \
+    quickshell -p "$repo_root/quickshell/.config/quickshell/UpdatesSmoke.qml" 2>&1) || true
+  grep -q 'ok: Updates panel' <<<"$output" && ! grep -q 'FAIL' <<<"$output" ||
+    fail "updates smoke: $(grep -E 'ok  |FAIL|ERROR|TypeError' <<<"$output" | head -20)"
+else
+  printf 'skip: quickshell not installed\n'
+fi
+
 # The workspace rule must not capture unrelated applications with this title.
-grep -F 'title' "$repo_root/hypr/.config/hypr/conf/window_rules.lua" | grep -F 'System Update' | grep -Fq 'class' ||
+grep -Fq 'class' <<<"$(grep -F 'System Update' "$repo_root/hypr/.config/hypr/conf/window_rules.lua")" ||
   fail 'updater workspace rule matches unrelated application titles'
 
 printf 'updates widget: ok\n'
