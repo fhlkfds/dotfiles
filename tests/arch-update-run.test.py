@@ -179,6 +179,16 @@ class ArchUpdateRun(unittest.TestCase):
         self.assertNotIn("\x1b", (self.root / "run/output.txt").read_text())
         self.wait_for_no_socket()
 
+    def test_unwritable_cache_keeps_the_result(self):
+        self.pending_from("success")
+        # Stops the cache write for root too, which ignores a read-only folder.
+        (self.cache / "count.json.tmp").mkdir()
+        self.start("success")
+        self.answer()
+        state = self.finished()
+        self.assertEqual((state["result"], state["exit"]), ("ok", 0))
+        self.wait_for_no_socket()
+
     def test_output_split_anywhere_reads_the_same(self):
         loader = importlib.machinery.SourceFileLoader("arch_update_run", str(RUNNER))
         runner = importlib.util.module_from_spec(

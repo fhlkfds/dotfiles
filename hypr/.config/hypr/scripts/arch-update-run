@@ -273,11 +273,14 @@ def settle_count(run):
     finished = {p["name"] for p in run.packages if p["state"] in ("done", "removed")}
     left = [p for p in count["packages"] if p["name"] not in finished]
     repo = sum(p["source"] == "repo" for p in left)
-    write_json(CACHE_DIR + "/count.json",
-               {"repo": repo, "aur": len(left) - repo, "total": len(left), "packages": left})
-    for name, value in (("last-attempt", int(time.time())), ("last-status", 0)):
-        with open(f"{CACHE_DIR}/{name}", "w") as f:
-            f.write(str(value))
+    try:
+        write_json(CACHE_DIR + "/count.json",
+                   {"repo": repo, "aur": len(left) - repo, "total": len(left), "packages": left})
+        for name, value in (("last-attempt", int(time.time())), ("last-status", 0)):
+            with open(f"{CACHE_DIR}/{name}", "w") as f:
+                f.write(str(value))
+    except OSError:
+        pass  # an old count on the bar is fine, a lost update result is not
 
 
 def update_command(scope):
