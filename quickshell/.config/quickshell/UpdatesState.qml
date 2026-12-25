@@ -15,8 +15,10 @@ Singleton {
 
   readonly property string scripts: Quickshell.env("HOME") + "/.config/hypr/scripts"
   readonly property string script: root.scripts + "/arch-updates"
+  // Empty without a private folder. The password goes through a socket in here,
+  // so a shared one like /tmp would let another user ask for it.
   readonly property string runDir: Quickshell.env("ARCH_UPDATE_RUN_DIR")
-    || (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/arch-update-run"
+    || (Quickshell.env("XDG_RUNTIME_DIR") ? Quickshell.env("XDG_RUNTIME_DIR") + "/arch-update-run" : "")
   readonly property int refreshInterval: 90 * 60 * 1000
   // Hard floor between two checks, independent of the poll cadence. refresh()
   // is reachable from the timer, from startup and from an update run, so the
@@ -106,6 +108,10 @@ Singleton {
       root.queuedScope = scope
       return
     }
+    if (root.runDir === "") {
+      root.startFallback()
+      return
+    }
     startProc.command = ["python3", root.scripts + "/arch-update-run", "start", "--scope", scope]
     startProc.running = true
   }
@@ -125,8 +131,9 @@ Singleton {
     root.notify("The update could not start (exit " + code + ")")
   }
 
-  // No sudo, or no package manager the runner knows. The terminal copes with
-  // more than the runner does, and says what is missing when it does not.
+  // No sudo, no package manager the runner knows, or no private folder. The
+  // terminal copes with more than the runner does, and says what is missing
+  // when it does not.
   function startFallback() {
     root.panelVisible = false
     root.updating = true
@@ -327,7 +334,7 @@ Singleton {
 
   FileView {
     id: logFile
-    path: root.logWanted ? root.runDir + "/output.txt" : ""
+    path: root.logWanted && root.runDir !== "" ? root.runDir + "/output.txt" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -337,7 +344,7 @@ Singleton {
   // folder is on a tmpfs that starts empty at every login.
   Process {
     command: ["mkdir", "-p", "-m", "700", root.runDir]
-    running: true
+    running: root.runDir !== ""
     onExited: stateFile.path = root.runDir + "/state.json"
   }
 

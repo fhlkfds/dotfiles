@@ -330,6 +330,16 @@ third=$(run_cached)
 [[ $third == "$first" ]]
 [[ $(grep -c '^yay$' "$calls") == 2 ]]
 
+# A recent entry from before the package list was added has to be counted again,
+# or the shell reads the missing list as "no updates".
+printf '{"repo":1,"aur":1,"total":2,"repoPackages":["core"],"aurPackages":["aur-one"]}\n' \
+  > "$cache/store/count.json"
+fourth=$(run_cached)
+if [[ $fourth != "$first" ]]; then
+  printf 'FAIL: served a cache without a package list: %s\n' "$fourth" >&2
+  exit 1
+fi
+
 # After a failure the cooldown reports an error rather than serving the last
 # good payload, so the widget keeps showing its own stale count.
 rm -rf "$cache/store"

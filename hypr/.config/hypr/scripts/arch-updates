@@ -133,9 +133,10 @@ store_payload() {
 
 # Returns 0 and prints the cached JSON when the last attempt is still inside the
 # TTL and succeeded, 2 when it is inside the TTL but failed (so the caller keeps
-# showing its last known count), and 1 when the cache is cold or expired.
+# showing its last known count), and 1 when the cache is cold, expired, or from
+# before the package list was added: reading that as "no updates" would hide them.
 serve_cached() {
-  local last status
+  local last status payload
 
   ((cache_ttl > 0)) || return 1
   [[ -r $cache_stamp ]] || return 1
@@ -146,7 +147,9 @@ serve_cached() {
   status=0
   [[ -r $cache_status ]] && status=$(<"$cache_status")
   [[ $status == 0 && -s $cache_payload ]] || return 2
-  printf '%s\n' "$(<"$cache_payload")"
+  payload=$(<"$cache_payload")
+  [[ $payload == *'"packages"'* ]] || return 1
+  printf '%s\n' "$payload"
 }
 
 compute_count() {

@@ -22,7 +22,7 @@ function fixture(stale = false) {
   const root = {
     packages: PACKAGES, repoCount: 2, aurCount: 3, totalCount: 5,
     stale, updating: true, queuedScope: "", lastAttempt: 0, lastSuccess: 0,
-    minRefreshGap: 600000, notifications: [], scripts: "/scripts",
+    minRefreshGap: 600000, notifications: [], scripts: "/scripts", runDir: "/run/arch-update-run",
     panelVisible: true, run: {},
     get view() { return Logic.view(this.run, this.totalCount); },
     get running() { return Logic.isRunning(this.view); },
@@ -126,6 +126,19 @@ assert.equal(queued.startProc.running, true);
 assert.equal(queued.startProc.command.join(" "), "python3 /scripts/arch-update-run start --scope aur");
 queued.root.start("repo");
 assert.equal(queued.startProc.command.at(-1), "aur", "a second click must not change a start in progress");
+
+// The password goes through a socket in the run folder. With no private folder
+// the update runs in the terminal, never through one that other users can write.
+const runDir = source.match(/readonly property string runDir: ([^\n]+(?:\n +\|\|[^\n]+)*)/)[1];
+const runDirFor = env => vm.runInNewContext(runDir, { Quickshell: { env: name => env[name] ?? null } });
+assert.equal(runDirFor({ XDG_RUNTIME_DIR: "/run/user/1000" }), "/run/user/1000/arch-update-run");
+assert.equal(runDirFor({ ARCH_UPDATE_RUN_DIR: "/x", XDG_RUNTIME_DIR: "/run/user/1000" }), "/x");
+assert.equal(runDirFor({}), "", "no fallback to a shared folder");
+const unsafe = fixture();
+unsafe.root.runDir = "";
+unsafe.root.start("both");
+assert.equal(unsafe.startProc.running, false);
+assert.equal(unsafe.updateProc.running, true, "the terminal takes over");
 
 for (const code of [0, 4]) {
   const { root, stateFile } = fixture();
