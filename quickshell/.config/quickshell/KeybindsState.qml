@@ -196,7 +196,9 @@ Singleton {
           // which is nearly every open. Rebuilding the same rows would still
           // reparse, re-rank and replace the array every consumer rebinds to.
           const text = collectorOut.text
-          if (text !== "" && text === root.builtFrom) {
+          // Length first: comparing two long strings hashes both in full, which a
+          // changed open (almost always a different length) should not pay for.
+          if (text !== "" && text.length === root.builtFrom.length && text === root.builtFrom) {
             root.clampSelection()
           } else {
             const binds = JSON.parse(text)
