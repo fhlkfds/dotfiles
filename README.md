@@ -202,6 +202,11 @@ installed LibrePods version; a future change to it may need a parser update.
 Validate with `bash tests/librepods-battery.test.sh` and
 `bash tests/bluetooth-control.test.sh`.
 
+`bluetooth-control status` runs every 1.2 to 2 seconds while the panel is open or
+scanning, so it parses `bluetoothctl` output with shell builtins and starts only
+the `bluetoothctl`, `upower` and `busctl` probes plus one `jq`. The test fails if
+a status run starts `sed`, `grep` or similar helpers.
+
 ## Volume and brightness OSD
 
 The volume, mute, and brightness keys still call `wpctl` and `brightnessctl`
