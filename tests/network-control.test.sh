@@ -75,7 +75,7 @@ mkdir -p "$model_dir"
 # model_wifi [profile]: wifi up on wlp2s0 with two addresses and three DNS
 # servers, ethernet present but down.
 model_wifi() {
-  rm -f "$model_dir"/*
+  rm -f "${model_dir:?}"/*
   printf 'wlp2s0:wifi:connected\nenp1s0:ethernet:disconnected\n' > "$model_dir/devices"
   printf 'GENERAL.TYPE\twifi\nGENERAL.CONNECTION\t%s\nIP4.ADDRESS[1]\t192.0.2.22/24\nIP4.ADDRESS[2]\t198.51.100.7/25\nIP4.GATEWAY\t192.0.2.1\nIP4.DNS[1]\t1.1.1.1\nIP4.DNS[2]\t1.0.0.1\nIP4.DNS[3]\t9.9.9.9\n' "${1:-Cafe;Net}" > "$model_dir/wlp2s0.props"
   printf '*:71:%s\n :40:Other\n' "${2:-Cafe;Net}" > "$model_dir/wlp2s0.aps"
@@ -116,7 +116,7 @@ done
 model_wifi
 
 # A wired link: no Wi-Fi list read, no SSID, device order decides when both are up.
-rm -f "$model_dir"/*
+rm -f "${model_dir:?}"/*
 printf 'enp1s0:ethernet:connected\nwlp2s0:wifi:connected\n' > "$model_dir/devices"
 printf 'GENERAL.TYPE\t802-3-ethernet\nGENERAL.CONNECTION\tWired connection 1\nIP4.ADDRESS[1]\t203.0.113.9/24\nIP4.GATEWAY\t203.0.113.1\nIP4.DNS[1]\t203.0.113.1\n' > "$model_dir/enp1s0.props"
 printf 'GENERAL.TYPE\twifi\nGENERAL.CONNECTION\tCafe\nIP4.ADDRESS[1]\t192.0.2.22/24\n' > "$model_dir/wlp2s0.props"
