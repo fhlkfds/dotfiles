@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -21,6 +22,25 @@ HYPR = REPO / "hypr/.config/hypr"
 def invoke(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([str(COLLECTOR), *args], check=True, text=True,
                           capture_output=True)
+
+
+# A hyprctl stand-in that logs each call; STUB_FAIL names the subcommand that fails.
+HYPRCTL_STUB = """#!/bin/sh
+echo "$1" >> "$STUB_LOG"
+if [ "$STUB_FAIL" = "$1" ]; then echo "stub: $1 failed" >&2; exit 1; fi
+if [ "$1" = binds ]; then cat "$STUB_BINDS"; else cat "$STUB_DEVICES"; fi
+"""
+
+
+def run_with_stub(root: Path, fail: str = "", *args: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    log = root / "stub.log"
+    log.write_text("", encoding="utf-8")
+    done = subprocess.run(
+        [str(COLLECTOR), *args], text=True, capture_output=True, timeout=20,
+        env={**os.environ, "PATH": f"{root / 'stub'}:{os.environ['PATH']}",
+             "XDG_CACHE_HOME": str(root / "xdg"), "STUB_LOG": str(log), "STUB_FAIL": fail,
+             "STUB_BINDS": str(root / "binds.json"), "STUB_DEVICES": str(root / "devices.json")})
+    return done, log.read_text(encoding="utf-8").split()
 
 
 def write_json(path: Path, value: object) -> None:
@@ -224,6 +244,39 @@ bind("SUPER + Q", "close window", hl.dsp.window.close())
         assert len(repository_rows.stdout.splitlines()) == 40
         print("--- first 40 prioritized repository-fixture rows ---")
         print(repository_rows.stdout, end="")
+
+        # The shell runs the collector with no flags, which skips argparse. The
+        # shortcut has to answer exactly what the parser would.
+        assert vars(collector_globals["flagless_args"](HYPR)) == vars(
+            collector_globals["build_parser"](HYPR).parse_args([])), \
+            "flagless defaults drifted from the argparse defaults"
+        print("ok: flagless defaults match the argparse defaults")
+
+        (root / "stub").mkdir()
+        for name, body in (("hyprctl", HYPRCTL_STUB),
+                           ("kbctl", "#!/bin/sh\necho stub-keyboard\n")):
+            (root / "stub" / name).write_text(body, encoding="utf-8")
+            (root / "stub" / name).chmod(0o755)
+        write_json(root / "binds.json", binds)
+        write_json(root / "devices.json", {"keyboards": [
+            {"name": "stub-board", "active_keymap": "English (US)"}]})
+        done, calls = run_with_stub(root)
+        records = json.loads(done.stdout)
+        assert done.returncode == 0 and len(records) == len(binds) + 2, done
+        assert calls == ["binds", "devices"], calls
+        done, calls = run_with_stub(root)
+        assert json.loads(done.stdout) == records and len(
+            list((root / "xdg").glob("keybindings-*.records"))) == 1, \
+            "a repeat call without flags should hit the same cache file"
+        print("ok: no-flag call reads binds then devices and reuses its cache")
+
+        done, calls = run_with_stub(root, "binds", "--no-cache")
+        assert done.returncode == 1 and done.stdout == "" and calls == ["binds"], (done, calls)
+        assert done.stderr == ("keybinds collector: Command '['hyprctl', 'binds', '-j']' "
+                               "returned non-zero exit status 1.\n"), done.stderr
+        done, calls = run_with_stub(root, "devices", "--no-cache")
+        assert done.returncode == 0 and json.loads(done.stdout) == records, done
+        print("ok: failed binds read reports the error; failed devices read falls back")
 
     if shutil.which("qmllint"):
         subprocess.run(["qmllint", str(REPO / "quickshell/.config/quickshell/KeybindsState.qml"),
