@@ -50,16 +50,27 @@ sorted_wallpaper_paths() {
 }
 
 list_wallpaper_paths() {
-    local json st
-    # Only `"`, `\` and control characters need escaping. sed does that without
-    # starting an interpreter. If any byte is not UTF-8, the text will not
-    # convert (to UTF-16, which also refuses what is past U+10FFFF), and python
-    # redoes the list, dropping those names. A real U+FFFD name is valid and kept.
-    json="$(sorted_wallpaper_paths | LC_ALL=C sed -z \
+    local json st rc
+    # grep keeps the paths that are valid UTF-8 (in a UTF-8 locale `.` does not
+    # match a bad byte), and sed then escapes the only characters JSON needs
+    # escaped: `"`, `\` and control characters. grep exits 1 when it keeps
+    # nothing, which is an empty list, not a failure. If the locale is missing
+    # grep keeps everything; the text will then not convert to UTF-16 (which
+    # also refuses what is past U+10FFFF), and python redoes the list, dropping
+    # the names that are not UTF-8. A real U+FFFD name is valid and kept.
+    json="$(sorted_wallpaper_paths | LC_ALL=C.UTF-8 grep -z -a -x -e '.*' | LC_ALL=C sed -z \
         -e 's/[\\"]/\\&/g' \
         -e '/[\x01-\x1f]/{s/\x01/\\u0001/g;s/\x02/\\u0002/g;s/\x03/\\u0003/g;s/\x04/\\u0004/g;s/\x05/\\u0005/g;s/\x06/\\u0006/g;s/\x07/\\u0007/g;s/\x08/\\b/g;s/\x09/\\t/g;s/\x0a/\\n/g;s/\x0b/\\u000b/g;s/\x0c/\\f/g;s/\x0d/\\r/g;s/\x0e/\\u000e/g;s/\x0f/\\u000f/g;s/\x10/\\u0010/g;s/\x11/\\u0011/g;s/\x12/\\u0012/g;s/\x13/\\u0013/g;s/\x14/\\u0014/g;s/\x15/\\u0015/g;s/\x16/\\u0016/g;s/\x17/\\u0017/g;s/\x18/\\u0018/g;s/\x19/\\u0019/g;s/\x1a/\\u001a/g;s/\x1b/\\u001b/g;s/\x1c/\\u001c/g;s/\x1d/\\u001d/g;s/\x1e/\\u001e/g;s/\x1f/\\u001f/g}' \
         -e 's/^/,"/;s/$/"/;1s/^,//' | tr -d '\0'
-        st=("${PIPESTATUS[@]}"); ((st[0] == 0 && st[1] == 0 && st[2] == 0)))" || return 1
+        st=("${PIPESTATUS[@]}")
+        ((st[0] == 0 && st[2] == 0 && st[3] == 0)) || exit 1
+        exit $((st[1] == 1 ? 3 : st[1])))"
+    rc=$?
+    case $rc in
+        0) ;;
+        3) [[ -z "$json" ]] || return 1 ;;
+        *) return 1 ;;
+    esac
     if ! iconv -f UTF-8 -t UTF-16LE <<< "$json" >/dev/null 2>&1; then
         json="$(sorted_wallpaper_paths | python3 -I -S -c '
 import json, sys

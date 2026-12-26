@@ -248,24 +248,64 @@ done
 # list; the next run recovers. Each stand-in prints half a row, then fails.
 mkdir -p "$test_root/failbin"
 fail_stage() { # name, text printed before failing
-    printf '#!/bin/sh\nprintf "%%s" %s\nexit 1\n' "$2" > "$test_root/failbin/$1"
+    # the stand-in reads its input first, as the real tool would, so a failure
+    # cannot be mistaken for the stage before it being killed by SIGPIPE
+    printf '#!/bin/sh\ncat >/dev/null\nprintf "%%s" %s\nexit 1\n' "$2" > "$test_root/failbin/$1"
     chmod +x "$test_root/failbin/$1"
 }
 good_valid="$(new_paths "$valid_root")"
 for stage in sort sed tr python3; do
     for root in "$valid_root" "$paths_root"; do
-        # python3 only runs for a library with a name that is not UTF-8
-        [[ "$stage" != python3 || "$root" == "$paths_root" ]] || continue
+        # python3 only runs when the UTF-8 check of the text fails, so make iconv fail
         for partial in '' "'[\"/half'" "'/half\\0'"; do
             fail_stage "$stage" "$partial"
+            if [[ "$stage" == python3 ]]; then printf '#!/bin/sh\nexit 1\n' > "$test_root/failbin/iconv"; chmod +x "$test_root/failbin/iconv"; fi
             if out="$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$root" "$picker" index --paths 2>/dev/null)"; then
                 fail "index --paths succeeded with a failing $stage ($root)"
             fi
             assert_eq '' "$out"
         done
-        rm -f "$test_root/failbin/$stage"
+        rm -f "$test_root/failbin/$stage" "$test_root/failbin/iconv"
     done
 done
+# grep is the filter. Exit 1 is "kept nothing" (an empty list); a real error (2),
+# a missing grep (127), or half a row before any exit is a failure, nothing published.
+for code in 2 127; do
+    printf '#!/bin/sh\ncat >/dev/null\nexit %s\n' "$code" > "$test_root/failbin/grep"
+    chmod +x "$test_root/failbin/grep"
+    for root in "$valid_root" "$paths_root"; do
+        if out="$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$root" "$picker" index --paths 2>/dev/null)"; then
+            fail "index --paths succeeded with grep exiting $code ($root)"
+        fi
+        assert_eq '' "$out"
+    done
+done
+printf '#!/bin/sh\ncat >/dev/null\nprintf "%%s" "[half"\nexit 1\n' > "$test_root/failbin/grep"
+chmod +x "$test_root/failbin/grep"
+if out="$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$valid_root" "$picker" index --paths 2>/dev/null)"; then
+    fail "index --paths published half a row from a grep that exited 1"
+fi
+assert_eq '' "$out"
+# A locale that is not installed makes grep keep everything (as in the C locale).
+# The text then fails the UTF-8 check and python gives the same list as before.
+printf '#!/bin/sh\nLC_ALL=C exec "%s" "$@"\n' "$(command -v grep)" > "$test_root/failbin/grep"
+chmod +x "$test_root/failbin/grep"
+assert_eq "$(new_paths "$paths_root")" "$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$paths_root" "$picker" index --paths 2>/dev/null)"
+assert_eq "$good_valid" "$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$valid_root" "$picker" index --paths 2>/dev/null)"
+rm -f "$test_root/failbin/grep"
+# With the locale present, grep alone drops the names that are not UTF-8: python
+# is not needed, and a library with such names still answers when it is broken.
+printf '#!/bin/sh\nexit 127\n' > "$test_root/failbin/python3"
+chmod +x "$test_root/failbin/python3"
+assert_eq "$(new_paths "$paths_root")" "$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$paths_root" "$picker" index --paths 2>/dev/null)"
+rm -f "$test_root/failbin/python3"
+# A folder holding only names that are not UTF-8: grep keeps nothing (exit 1),
+# an empty list and the notification, exit 0, like an empty folder.
+mkdir -p "$test_root/all-invalid"
+for raw in 'a\377.jpg' 'b\300\200.png' 'c\364\220\200\200.jpg'; do printf x > "$test_root/all-invalid/$(printf "$raw")"; done
+: > "$test_root/notifications"
+assert_eq '[]' "$(new_paths "$test_root/all-invalid")"
+assert_contains "$test_root/notifications" "No JPG or PNG wallpapers found"
 # iconv missing or failing is not a failure: the text is checked by python instead.
 printf '#!/bin/sh\nexit 127\n' > "$test_root/failbin/iconv"
 chmod +x "$test_root/failbin/iconv"
