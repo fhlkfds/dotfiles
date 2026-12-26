@@ -147,6 +147,11 @@ Singleton {
   property string query: ""
   property int selectedIndex: 0
   property string lastError: ""
+  // Collector stdout that `rows` was last built from. null whenever rows came
+  // from anywhere else (hyprctl fallback, a direct write), so no string ever
+  // matches it -- the empty string included.
+  property var builtFrom: null
+  onRowsChanged: root.builtFrom = null
 
   readonly property var filtered: {
     const q = root.query.trim().toLowerCase()
@@ -183,7 +188,15 @@ Singleton {
     onExited: function (code) {
       if (code === 0) {
         try {
-          root.build(JSON.parse(collectorOut.text))
+          // The collector prints identical bytes while the binds are unchanged,
+          // which is nearly every open. Rebuilding the same rows would still
+          // reparse, re-rank and replace the array every consumer rebinds to.
+          const text = collectorOut.text
+          if (text !== root.builtFrom) {
+            root.build(JSON.parse(text))
+            // After build(): assigning rows cleared the marker.
+            root.builtFrom = text
+          }
           root.lastError = ""
           return
         } catch (e) {

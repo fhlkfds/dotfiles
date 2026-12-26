@@ -12,6 +12,7 @@ searches them, using a ranking list that must match the collector's exactly.
 - `palette-collect`: the collector merges live binds with the Lua replay, recovers keycode-only binds, and caches by content hash.
 - `palette-rank`: identical ranking lists in `keybinds-collector` and `KeybindsState.qml`; every description matches a rule.
 - `palette-search`: searching rows in `KeybindsState`.
+- `palette-refresh`: `KeybindsState` skips collector output that is byte-identical to what the current rows came from, and rebuilds after a fallback, a direct write or changed bytes.
 - `palette-panel`: the full-screen panel that SUPER+K opens.
 
 ## How to get to it (user POV)
@@ -41,6 +42,12 @@ Preconditions:
   `KeybindsSmoke.qml`, which stops with `No PanelWindow backend loaded`. The
   steps before it are proven; report `palette-search` and `palette-panel` as
   unverified.
+- **Check the refresh path headless.** Quickshell is not needed: the test runs
+  the real `KeybindsState.qml` under Qt's `qml` with stand-in `Quickshell`
+  modules. Run `$V run --label keybinds-refresh -- bash tests/keybinds-refresh.test.sh`.
+  Expect `ok: KeybindsState skips unchanged collector output (41 checks)`.
+  `skip: qml is not installed` means `palette-refresh` is unverified.
+  `KEYBINDS_STATE_QML=<file>` points it at another copy, for an A/B.
 - **Show that the collector's dry-run still asks Hyprland.** Run
   `$V run --label collector-dry-run -- hypr/.config/hypr/scripts/keybinds-collector --dry-run --limit 5`.
   Expect FAIL (exit 1). `calls.log` holds `hyprctl binds -j`, and stderr says
