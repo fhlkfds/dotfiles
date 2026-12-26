@@ -42,12 +42,14 @@ if [[ -z $win || $win == "{}" ]]; then
   exit 0
 fi
 
-# One jq for every field: a spawn costs ~4 ms and this ran three times. Values
-# are NUL-separated (needs jq 1.7+) so empty ones, spaces, tabs and newlines
-# survive. All four must arrive: a jq that stops early (a NUL byte inside a
-# string) must not leave a terminal looking like an app with an empty class.
-mapfile -d '' -t fields < <(jq --raw-output0 \
-  '(.address // ""), (.class // ""), (.initialClass // ""), (.xwayland // false)' <<<"$win")
+# One jq for every field: a spawn costs ~4 ms and this ran three times. Each value
+# is followed by an explicit NUL (`jq -j` works on every jq, unlike the 1.7-only
+# --raw-output0), so empty ones, spaces, tabs and newlines survive. Exactly four
+# fields must arrive: a NUL byte inside a string adds a field and a jq that stops
+# early drops some, and either must not leave a terminal looking like an app
+# with an empty class.
+mapfile -d '' -t fields < <(jq -j \
+  '((.address // ""), (.class // ""), (.initialClass // ""), (.xwayland // false)) | ., "\u0000"' <<<"$win")
 ((${#fields[@]} == 4)) || exit 0
 addr=${fields[0]} class=${fields[1]} initial=${fields[2]} xwayland=${fields[3]}
 

@@ -11,7 +11,6 @@ fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 ok() { printf 'ok   %s\n' "$1"; }
 
 command -v jq >/dev/null 2>&1 || { printf 'skip: jq not installed\n'; exit 0; }
-jq -n --raw-output0 '"x"' >/dev/null 2>&1 || { printf 'skip: jq 1.7 or newer not installed\n'; exit 0; }
 real_jq=$(command -v jq)
 
 test_root=$(mktemp -d -t universal-clipboard-test.XXXXXX)
@@ -37,9 +36,11 @@ case ${*: -1} in
 esac
 STUB
 # jq wrapper: counts spawns, then runs the real jq.
+# JQ_FAKE=<printf format> makes it print those bytes instead (a jq that dies or misbehaves).
 cat >"$stubs/jq" <<STUB
 #!/usr/bin/env bash
 printf x >>"\$JQ_COUNT"
+if [[ -n \${JQ_FAKE-} ]]; then printf "\$JQ_FAKE"; exit "\${JQ_FAKE_RC:-0}"; fi
 exec "$real_jq" "\$@"
 STUB
 chmod +x "$stubs/hyprctl" "$stubs/jq"
@@ -220,5 +221,34 @@ cp "$scripts/lib/terminals.sh" "$test_root/-odd dir/lib/"
 (cd "$test_root" && check_launch 'relative dir starting with - and holding a space' bash -- '-odd dir/universal-clipboard.sh')
 check_launch 'absolute dir holding a space' "$test_root/-odd dir/universal-clipboard.sh"
 ok 'installed, source, PATH, relative and odd-named launches all find lib/terminals.sh'
+
+# 12. jq output that is not exactly four fields never sends a chord, whatever jq version produced it.
+reset; win kitty kitty
+for fake in 'x' 'x\0' '0x1\0kitty\0' '0x1\0kitty\0kitty\0' '0x1\0kitty\0kitty\0false\0extra\0' '0x1\0ki\0tty\0kitty\0false\0'; do
+  JQ_FAKE=$fake run copy
+  [[ $rc == 0 ]] || fail "fake jq '$fake': rc=$rc"
+  expect_calls "fake jq '$fake'" "$query"
+done
+JQ_FAKE='0x1\0\0\0false\0' run copy
+expect_calls 'four fields with empty classes still follow the GUI rule' "$query"$'\n'"$(chord CTRL c 0x1)"
+JQ_FAKE='0x1\0kitty\0\0' JQ_FAKE_RC=5 run copy
+expect_calls 'a failing jq that still printed two fields sends nothing' "$query"
+ok 'a jq that prints too few or too many fields sends nothing'
+
+# 13. A NUL byte anywhere in a value (real jq) adds a field, so nothing is sent; empty last field is kept.
+for body in '{"address":"0x\u0000a","class":"x","initialClass":"x"}' '{"address":"0x1","class":"x","initialClass":"ki\u0000tty"}' \
+  '{"address":"0x1","class":"kitty\u0000","initialClass":"kitty"}' '{"address":"0x1","class":"\u0000"}' '{"address":"0x1","class":"x","xwayland":"\u0000"}'; do
+  printf '%s' "$body" >"$fx/activewindow.json"
+  for action in copy paste info; do
+    run "$action"; expect_calls "NUL in '$body' $action" "$query"
+    [[ $rc == 0 && -z $out ]] || fail "NUL in '$body' $action: rc=$rc out=$out"
+  done
+done
+printf '{"address":"0x1","class":"x","xwayland":""}' >"$fx/activewindow.json"
+run info; [[ $out == 'class=x initialClass=<none> xwayland= -> gui' ]] || fail "empty final field: $out"
+run copy; expect_calls 'empty final field' "$query"$'\n'"$(chord CTRL c 0x1)"
+printf '{"address":"0x1","class":"","initialClass":"","xwayland":""}' >"$fx/activewindow.json"
+run copy; expect_calls 'all-empty trailing fields' "$query"$'\n'"$(chord CTRL c 0x1)"
+ok 'embedded NUL sends nothing and empty final fields survive'
 
 printf 'ok: universal-clipboard dispatch\n'
