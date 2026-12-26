@@ -27,6 +27,13 @@ if [[ -z "$qml_bin" ]] || ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
+# The verdict is qml's exit code, never its console output: Qt may send console.log
+# to journald, drop it under logging rules or prefix it (on Arch CI the output
+# never reached the test). 42 means every one of the expected checks ran and
+# passed; 43 a check failed or fewer ran; 45 the driver threw. console.log keeps
+# the readable per-check lines for diagnosis.
+expected_checks=47
+
 test_root=$(mktemp -d -t wallpaper-state-test.XXXXXX)
 trap 'rm -rf -- "$test_root"' EXIT
 h="$test_root/h"
@@ -105,6 +112,8 @@ import QtQuick
 import QtQml
 QtObject {
   id: app
+  readonly property int expectedChecks: $expected_checks
+  property int passes: 0
   property int fails: 0
   property int listChanges: 0
   readonly property var weird: read("file://$test_root/paths.json")
@@ -115,7 +124,7 @@ QtObject {
   }
   function check(name, cond) {
     console.log((cond ? "ok   " : "FAIL ") + name)
-    if (!cond) fails++
+    if (cond) passes++; else fails++
   }
   function lib(names) { return JSON.stringify(names.map(n => "/w/" + n)) + "\n" }
   function reopen() { WallpaperState.togglePanel("DP-1"); WallpaperState.togglePanel("DP-1") }
@@ -130,7 +139,7 @@ QtObject {
     target: WallpaperState
     function onLocalItemsChanged() { app.listChanges++ }
   }
-  Component.onCompleted: {
+  function run() {
     const WS = WallpaperState, F = Fake
 
     // The very first run printing nothing (exit 0) is an error, not "unchanged".
@@ -234,20 +243,34 @@ QtObject {
     check("filter works on non-ASCII names", locals().length === 1 && locals()[0].name === "雪 景色.png")
     WS.setQuery("")
     WS.selectLast(); check("selectLast lands on the search entry", WS.selected.kind === "search")
-
-    console.log(fails === 0 ? "ok: WallpaperState local refresh" : "FAILED " + fails)
-    Qt.exit(fails === 0 ? 0 : 1)
+  }
+  Component.onCompleted: {
+    try { run() } catch (e) { console.log("FAIL driver threw: " + e); Qt.exit(45); return }
+    console.log("count " + passes + " passed, " + fails + " failed, " + expectedChecks + " expected")
+    Qt.exit(passes === expectedChecks && fails === 0 ? 42 : 43)
   }
 }
 QML
 
 log="$test_root/qml.log"
+qml_rc=0
 (
   cd "$h"
   QML_IMPORT_PATH="$h${WALLPAPER_QML_IMPORT_PATH:+:$WALLPAPER_QML_IMPORT_PATH}" \
     QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 QT_MESSAGE_PATTERN='%{message}' \
+    QT_LOGGING_TO_CONSOLE=1 QT_FORCE_STDERR_LOGGING=1 \
     timeout 60 "$qml_bin" --apptype core main.qml
-) >"$log" 2>&1 || { cat "$log" >&2; fail 'WallpaperState.qml test failed to run'; }
-grep -Fq 'ok: WallpaperState local refresh' "$log" || { cat "$log" >&2; fail 'WallpaperState.qml did not report success'; }
-if grep -Fq 'FAIL' "$log"; then grep -F 'FAIL' "$log" >&2; fail 'WallpaperState.qml reported a failing check'; fi
-printf 'ok: WallpaperState.qml (%s checks)\n' "$(grep -c '^ok   ' "$log")"
+) >"$log" 2>&1 || qml_rc=$?
+if [[ -s "$log" ]]; then
+  cat "$log"
+else
+  printf 'note: qml printed no console output; the verdict is its exit code\n'
+fi
+case $qml_rc in
+  42) ;;
+  43) fail "a WallpaperState check failed, or fewer than $expected_checks checks ran" ;;
+  45) fail 'the WallpaperState driver threw' ;;
+  124) fail 'qml timed out running the WallpaperState driver' ;;
+  *) fail "qml exited $qml_rc without the success code 42 (driver never finished, or qml could not load it)" ;;
+esac
+printf 'ok: WallpaperState.qml (%s checks)\n' "$expected_checks"
