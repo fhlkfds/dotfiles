@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Stand-in for the few `nmcli` reads that `network-control status` makes.
+#
+# It models NetworkManager from plain files, so the same inputs can drive
+# several versions of the script and be compared. It only answers read
+# commands; anything else exits 0 with no output. It never touches a real
+# device or reads real data.
+#
+# Model directory (NM_MODEL_DIR):
+#   devices        one `DEVICE:TYPE:STATE` line per device, in `device status` order
+#   <dev>.props    `NAME<TAB>VALUE`, the raw properties `device show` lists,
+#                  indexed ones as `IP4.DNS[1]`, in NetworkManager's order
+#   <dev>.aps      `IN-USE:SIGNAL:SSID` lines for `device wifi list`
+# Knobs (environment):
+#   NM_WIFI             `general status` WIFI value (default enabled)
+#   NM_METHOD           `ipv4.method` of any profile (default auto)
+#   NM_CALLS            file that gets one line of argv per call
+#   NM_DELAY_MS         sleep per call, to stand in for D-Bus latency
+#   NM_SHUFFLE=1        list property groups in reverse order (indexed values stay 1, 2, 3)
+#   NM_ESCAPE_MULTILINE=1  escape `:` and `\` in `device show -t` values unless
+#                       `--escape no` was given (the documented tabular rule,
+#                       applied to multiline output too)
+#   NM_FAIL_SHOW=<dev>  `device show <dev>` fails as if the device vanished (exit 10)
+#   NM_FAIL_SHOW_ONCE=<file>  same, once: the call deletes the file
+#   NM_FAIL_SHOW_CODE=8 make those `device show` failures exit 8 (NetworkManager
+#                       stopped answering after the inventory) instead of 10
+#   NM_FAIL_INVENTORY=1  `device status` exits 8, as if NetworkManager went away
+#                       after `general status` succeeded
+#   NM_FAIL_INVENTORY_ONCE=<file>  same, once: the call deletes the file
+#   NM_FAIL_ALL=1       every call fails as if NetworkManager were not running
+set -uo pipefail
+
+[[ -z ${NM_CALLS:-} ]] || printf '%s\n' "$*" >> "$NM_CALLS"
+if [[ ${NM_DELAY_MS:-0} -gt 0 ]]; then
+  sleep "$(printf '0.%03d' "$NM_DELAY_MS")"
+fi
+if [[ ${NM_FAIL_ALL:-} == 1 ]]; then
+  echo 'Error: NetworkManager is not running.' >&2
+  exit 8
+fi
+
+model=${NM_MODEL_DIR:?NM_MODEL_DIR is required}
+fields="" get=false escape=yes
+args=()
+while (($#)); do
+  case $1 in
+    -t) shift ;;
+    -g) get=true; fields=$2; shift 2 ;;
+    -f) fields=$2; shift 2 ;;
+    --escape) escape=$2; shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- "${args[@]}"
+
+escape_value() {
+  local v=$1
+  v=${v//\\/\\\\}
+  printf '%s' "${v//:/\\:}"
+}
+
+case "$*" in
+  'general status')
+    printf '%s\n' "${NM_WIFI:-enabled}"
+    ;;
+  'device status')
+    if [[ ${NM_FAIL_INVENTORY:-} == 1 ]] || { [[ -n ${NM_FAIL_INVENTORY_ONCE:-} && -e $NM_FAIL_INVENTORY_ONCE ]] && rm -f -- "$NM_FAIL_INVENTORY_ONCE"; }; then
+      echo 'Error: NetworkManager is not running.' >&2
+      exit 8
+    fi
+    while IFS=: read -r dev type state; do
+      out=
+      for f in ${fields//,/ }; do
+        case $f in DEVICE) out+=$dev: ;; TYPE) out+=$type: ;; STATE) out+=$state: ;; esac
+      done
+      printf '%s\n' "${out%:}"
+    done < "$model/devices"
+    ;;
+  'device show '*)
+    dev=${*:3}
+    show_fails=false
+    [[ -z $dev || ! -f $model/$dev.props || $dev == "${NM_FAIL_SHOW:-}" ]] && show_fails=true
+    if [[ -n ${NM_FAIL_SHOW_ONCE:-} && -e $NM_FAIL_SHOW_ONCE ]]; then
+      rm -f -- "$NM_FAIL_SHOW_ONCE"
+      show_fails=true
+    fi
+    if "$show_fails"; then
+      if [[ ${NM_FAIL_SHOW_CODE:-10} == 8 ]]; then
+        echo 'Error: NetworkManager is not running.' >&2
+        exit 8
+      fi
+      echo "Error: Device '$dev' not found." >&2
+      exit 10
+    fi
+    mapfile -t rows < "$model/$dev.props"
+    if [[ ${NM_SHUFFLE:-} == 1 ]]; then
+      # Reverse the property groups, keeping each group's own order: the
+      # values of one indexed property are always listed 1, 2, 3.
+      mapfile -t rows < <(printf '%s\n' "${rows[@]}" | awk -F'\t' '
+        { base = $1; sub(/\[.*/, "", base)
+          if (!(base in seen)) { seen[base] = ++n; names[n] = base }
+          list[base] = list[base] $0 "\n" }
+        END { for (i = n; i >= 1; i--) printf "%s", list[names[i]] }')
+    fi
+    for row in "${rows[@]}"; do
+      name=${row%%$'\t'*}
+      value=${row#*$'\t'}
+      base=${name%%\[*}
+      [[ ,$fields, == *",$base,"* ]] || continue
+      if "$get"; then
+        printf '%s\n' "$value"
+      else
+        if [[ ${NM_ESCAPE_MULTILINE:-} == 1 && $escape == yes ]]; then value=$(escape_value "$value"); fi
+        printf '%s:%s\n' "$name" "$value"
+      fi
+    done
+    ;;
+  'device wifi list ifname '*)
+    dev=${*:5}
+    dev=${dev%% *}
+    [[ -f $model/$dev.aps ]] && cat "$model/$dev.aps"
+    ;;
+  'connection show '*)
+    [[ $fields == ipv4.method ]] && printf '%s\n' "${NM_METHOD:-auto}"
+    ;;
+esac
+exit 0

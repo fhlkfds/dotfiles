@@ -34,16 +34,7 @@ case "$*" in
     fi
     ;;
   '-t -f DEVICE,TYPE device status') printf 'wlp2s0:wifi\nenp1s0:ethernet\n' ;;
-  '-g GENERAL.TYPE device show wlp2s0')
-    # NetworkManager >= 1.10 reports the short name; older releases the
-    # settings name. The panel has to normalize both to "wifi".
-    if [[ ${NMCLI_LEGACY_TYPES:-} == 1 ]]; then printf '802-11-wireless\n'; else printf 'wifi\n'; fi
-    ;;
   '-g GENERAL.CONNECTION device show wlp2s0') printf 'Cafe;Net\n' ;;
-  '-g IP4.ADDRESS device show wlp2s0') printf '192.0.2.22/24\n' ;;
-  '-g IP4.GATEWAY device show wlp2s0') printf '192.0.2.1\n' ;;
-  '-t -f IP4.DNS device show wlp2s0') printf 'IP4.DNS[1]:1.1.1.1\nIP4.DNS[2]:1.0.0.1\n' ;;
-  '-g ipv4.method connection show Cafe;Net') printf 'auto\n' ;;
   '-t -f IN-USE,SIGNAL,SSID device wifi list ifname wlp2s0 --rescan no') printf '*:71:Cafe;Net\n' ;;
   'device wifi rescan ifname wlp2s0') : ;;
   '-t -f BSSID,SSID,SIGNAL,SECURITY device wifi list ifname wlp2s0 --rescan no') printf 'AA:BB:CC:DD:EE:FF:Open Cafe:84:--\n11:22:33:44:55:66:Secure Cafe:62:WPA2\n' ;;
@@ -74,14 +65,130 @@ chmod +x "$test_root/bin/qrencode"
 export NMCLI_CALLS="$test_root/nmcli.calls"
 run() { NMCLI="$test_root/bin/nmcli" QRENCODE="$test_root/bin/qrencode" XDG_RUNTIME_DIR="$test_root/runtime" "$backend" "$@"; }
 
+# Status runs against a model of NetworkManager (tests/fixtures/network-control)
+# so each case states its devices and properties instead of scripting argv.
+model_stub="$repo_root/tests/fixtures/network-control/nmcli-model"
+model_dir="$test_root/model"
+export NM_CALLS="$test_root/model.calls"
+mkdir -p "$model_dir"
+
+# model_wifi [profile]: wifi up on wlp2s0 with two addresses and three DNS
+# servers, ethernet present but down.
+model_wifi() {
+  rm -f "${model_dir:?}"/*
+  printf 'wlp2s0:wifi:connected\nenp1s0:ethernet:disconnected\n' > "$model_dir/devices"
+  printf 'GENERAL.TYPE\twifi\nGENERAL.CONNECTION\t%s\nIP4.ADDRESS[1]\t192.0.2.22/24\nIP4.ADDRESS[2]\t198.51.100.7/25\nIP4.GATEWAY\t192.0.2.1\nIP4.DNS[1]\t1.1.1.1\nIP4.DNS[2]\t1.0.0.1\nIP4.DNS[3]\t9.9.9.9\n' "${1:-Cafe;Net}" > "$model_dir/wlp2s0.props"
+  printf '*:71:%s\n :40:Other\n' "${2:-Cafe;Net}" > "$model_dir/wlp2s0.aps"
+  printf 'GENERAL.TYPE\tethernet\nGENERAL.CONNECTION\t--\n' > "$model_dir/enp1s0.props"
+}
+model_run() { NMCLI="$model_stub" NM_MODEL_DIR="$model_dir" XDG_RUNTIME_DIR="$test_root/runtime" "$backend" status; }
+nm_calls() { wc -l < "$NM_CALLS"; }
+
 # Read-only panel status deliberately exposes addresses and DNS, never a PSK.
-status=$(run status)
-jq -e '.wifiEnabled and .connectionType == "wifi" and .ssid == "Cafe;Net" and .signal == 71 and .ipv4 == "192.0.2.22" and .dns == ["1.1.1.1", "1.0.0.1"] and .ipv4Method == "auto"' <<<"$status" >/dev/null || fail 'status JSON omitted active connection information'
+model_wifi
+: > "$NM_CALLS"
+status=$(model_run)
+jq -e '.wifiEnabled and .connectionType == "wifi" and .interface == "wlp2s0" and .connectionState == "connected" and .profile == "Cafe;Net" and .ssid == "Cafe;Net" and .signal == 71 and .ipv4 == "192.0.2.22" and .gateway == "192.0.2.1" and .dns == ["1.1.1.1", "1.0.0.1", "9.9.9.9"] and .ipv4Method == "auto"' <<<"$status" >/dev/null || fail 'status JSON omitted active connection information'
 ! grep -Fq 'fixture:secret' <<<"$status" || fail 'status leaked a Wi-Fi secret'
-NMCLI_LEGACY_TYPES=1 run status >"$test_root/legacy-status.json" 2>&1 \
-  || fail 'status failed on a legacy 802-11-wireless device type'
-jq -e '.connectionType == "wifi"' "$test_root/legacy-status.json" >/dev/null \
+# One read of the device, not one per property: general status, device status,
+# one device show, the profile's ipv4.method and the Wi-Fi list.
+[[ $(nm_calls) == 5 ]] || fail "status made $(nm_calls) nmcli calls, expected 5"
+[[ $(grep -c '^-t .*device show' "$NM_CALLS") == 1 ]] || fail 'status read the device more than once'
+! grep -Eq -- '^-g .* device show' "$NM_CALLS" || fail 'status fell back to a per-property device read'
+
+# Property order is NetworkManager's business, not the panel's.
+NM_SHUFFLE=1 model_run | jq -e --argjson want "$status" '. == $want' >/dev/null \
+  || fail 'status changed when nmcli listed device properties in another order'
+
+# NetworkManager before 1.10 names the type 802-11-wireless / 802-3-ethernet.
+sed -i 's/^GENERAL.TYPE\twifi/GENERAL.TYPE\t802-11-wireless/' "$model_dir/wlp2s0.props"
+model_run | jq -e '.connectionType == "wifi"' >/dev/null \
   || fail 'status did not normalize a legacy 802-11-wireless device type'
+model_wifi
+
+# Profile names keep their colons and backslashes whether or not nmcli would
+# escape them in this output mode: the panel asks for raw values.
+model_wifi 'Lab:Net\2' 'Lab:Net\2'
+for escaped in 0 1; do
+  NM_ESCAPE_MULTILINE=$escaped model_run | jq -e '.profile == "Lab:Net\\2"' >/dev/null \
+    || fail "status mangled a profile name with a colon and backslash (escape=$escaped)"
+done
+model_wifi
+
+# A wired link: no Wi-Fi list read, no SSID, device order decides when both are up.
+rm -f "${model_dir:?}"/*
+printf 'enp1s0:ethernet:connected\nwlp2s0:wifi:connected\n' > "$model_dir/devices"
+printf 'GENERAL.TYPE\t802-3-ethernet\nGENERAL.CONNECTION\tWired connection 1\nIP4.ADDRESS[1]\t203.0.113.9/24\nIP4.GATEWAY\t203.0.113.1\nIP4.DNS[1]\t203.0.113.1\n' > "$model_dir/enp1s0.props"
+printf 'GENERAL.TYPE\twifi\nGENERAL.CONNECTION\tCafe\nIP4.ADDRESS[1]\t192.0.2.22/24\n' > "$model_dir/wlp2s0.props"
+: > "$NM_CALLS"
+model_run | jq -e '.connectionType == "ethernet" and .interface == "enp1s0" and .profile == "Wired connection 1" and .ssid == "" and .signal == 0 and .ipv4 == "203.0.113.9" and .dns == ["203.0.113.1"]' >/dev/null \
+  || fail 'status did not describe the wired link that sorts first'
+! grep -Fq 'wifi list' "$NM_CALLS" || fail 'a wired status read the Wi-Fi list'
+[[ $(nm_calls) == 4 ]] || fail "wired status made $(nm_calls) nmcli calls, expected 4"
+
+# A connected device with no saved profile, gateway or DNS reports empty fields.
+printf 'GENERAL.TYPE\tethernet\nGENERAL.CONNECTION\t--\nIP4.GATEWAY\t\n' > "$model_dir/enp1s0.props"
+: > "$NM_CALLS"
+model_run | jq -e '.connectionState == "connected" and .profile == "" and .ipv4Method == "" and .gateway == "" and .ipv4 == "" and .dns == []' >/dev/null \
+  || fail 'status did not report empty fields for a profile-less device'
+! grep -Fq 'connection show' "$NM_CALLS" || fail 'status read a profile that does not exist'
+
+# Nothing connected: valid JSON, and no `device show` for an empty interface.
+model_wifi
+printf 'wlp2s0:wifi:disconnected\nenp1s0:ethernet:unavailable\n' > "$model_dir/devices"
+: > "$NM_CALLS"
+model_run | jq -e '.wifiEnabled and .connectionState == "disconnected" and .connectionType == "none" and .interface == "" and .profile == "" and .signal == 0 and .dns == [] and .ipv4Method == ""' >/dev/null \
+  || fail 'a disconnected status was not valid disconnected JSON'
+! grep -Fq 'device show' "$NM_CALLS" || fail 'a disconnected status read a device it does not have'
+[[ $(nm_calls) == 2 ]] || fail "disconnected status made $(nm_calls) nmcli calls, expected 2"
+NM_WIFI=disabled model_run | jq -e '.wifiEnabled == false and .connectionState == "disconnected"' >/dev/null \
+  || fail 'status ignored a disabled Wi-Fi radio'
+
+# The device vanishes between the two reads (nmcli exit 10): report
+# disconnected, then recover.
+model_wifi
+: > "$NM_CALLS"
+NM_FAIL_SHOW=wlp2s0 model_run | jq -e '.connectionState == "disconnected" and .interface == "" and .dns == []' >/dev/null \
+  || fail 'status failed when the device vanished between reads'
+touch "$test_root/vanish-once"
+NM_FAIL_SHOW_ONCE="$test_root/vanish-once" model_run | jq -e '.connectionState == "disconnected"' >/dev/null \
+  || fail 'status failed on a device that vanished once'
+model_run | jq -e '.connectionState == "connected" and .profile == "Cafe;Net"' >/dev/null \
+  || fail 'status did not recover once the device came back'
+
+# NetworkManager not answering is an error the panel reports, never a disconnect
+# or any JSON: at the first read, after the inventory read, or after it has
+# listed a device and then stops answering the device read.
+expect_unavailable() {
+  local label=$1 out=$test_root/down.out err=$test_root/down.err
+  shift
+  if (declare -x "$@"; model_run) >"$out" 2>"$err"; then
+    fail "status exited 0 when NetworkManager went away ($label)"
+  fi
+  grep -Fq 'NetworkManager is unavailable' "$err" || fail "status did not say NetworkManager is unavailable ($label)"
+  [[ ! -s $out ]] || fail "status printed output when NetworkManager went away ($label)"
+}
+model_wifi
+expect_unavailable 'first read' NM_FAIL_ALL=1
+expect_unavailable 'inventory read' NM_FAIL_INVENTORY=1
+expect_unavailable 'device read' NM_FAIL_SHOW=wlp2s0 NM_FAIL_SHOW_CODE=8
+# A service that is gone for one refresh recovers on the next, in either place.
+touch "$test_root/inventory-once"
+NM_FAIL_INVENTORY_ONCE="$test_root/inventory-once" model_run >/dev/null 2>&1 && fail 'status survived a lost inventory read'
+model_run | jq -e '.connectionState == "connected" and .profile == "Cafe;Net"' >/dev/null \
+  || fail 'status did not recover after a lost inventory read'
+touch "$test_root/show-once"
+NM_FAIL_SHOW_ONCE="$test_root/show-once" NM_FAIL_SHOW_CODE=8 model_run >/dev/null 2>&1 && fail 'status survived a lost device read'
+model_run | jq -e '.connectionState == "connected" and .profile == "Cafe;Net"' >/dev/null \
+  || fail 'status did not recover after a lost device read'
+# A successful inventory with nothing connected is a normal disconnect, and
+# makes no device read.
+printf 'wlp2s0:wifi:disconnected\n' > "$model_dir/devices"
+: > "$NM_CALLS"
+model_run | jq -e '.connectionState == "disconnected" and .wifiEnabled == true' >/dev/null \
+  || fail 'an empty-but-successful inventory was not a normal disconnect'
+! grep -Fq 'device show' "$NM_CALLS" || fail 'a normal disconnect read a device'
+model_wifi
 
 scan=$(run scan)
 jq -e 'length == 2 and .[0].ssid == "Open Cafe" and .[0].security == "--" and .[1].security == "WPA2"' <<<"$scan" >/dev/null || fail 'scan JSON did not preserve connection options'
