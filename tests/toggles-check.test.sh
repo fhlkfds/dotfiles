@@ -195,6 +195,32 @@ for want in on off; do
 done
 printf 'ok   missing jq keeps both answers false\n'
 
+# --- probes read the helper's whole output (pipefail + grep race) ----------
+# A match followed by a lot more output used to risk SIGPIPE on the helper
+# (grep -q exits early), which pipefail then read as "off". Producer failures
+# and non-exact lines must still read off.
+screensaver_case() { # <label> <want-state> <script body>
+  local alt="$test_root/screensaver-$1"
+  printf '#!/usr/bin/env bash\n%s\n' "$3" >"$alt"
+  chmod +x "$alt"
+  local got
+  got=$(TOGGLE_SCREENSAVER_EXECUTABLE="$alt" "$toggles" status | jq -r .screensaver)
+  [[ $got == "$2" ]] || fail "screensaver $1: status says $got, expected $2"
+  if [[ $2 == on ]]; then
+    TOGGLE_SCREENSAVER_EXECUTABLE="$alt" new_guard screensaver on || fail "screensaver $1: check not on"
+  else
+    TOGGLE_SCREENSAVER_EXECUTABLE="$alt" new_guard screensaver off || fail "screensaver $1: check not off"
+  fi
+}
+for round in 1 2 3 4 5; do
+  screensaver_case bigoutput on "printf 'screensaver: on\\n'; head -c 400000 /dev/zero | tr '\\0' x; printf '\\n'"
+done
+screensaver_case producer-fails off "printf 'screensaver: on\\n'; exit 1"
+screensaver_case inexact off "printf 'screensaver: online\\n'"
+screensaver_case prefixed off "printf 'xscreensaver: on\\n'"
+screensaver_case exact on "printf 'screensaver: on\\n'"
+printf 'ok   probes consume full output; producer failures and inexact lines read off\n'
+
 # --- freshness: a flip between two calls is seen at once --------------------
 reset_fx
 for round in 1 2 3; do
@@ -299,9 +325,9 @@ printf 'ok   rows: one failing helper, then recovery\n'
 parse_state dnd
 : >"$fx/calls"
 python3 "$parser" feed trigger.toggle "$test_root/view" >"$test_root/feed.out"
-head -1 "$test_root/feed.out" | grep -aq '^Toggle' || fail 'feed lost its header'
-grep -aF 'Do not disturb' "$test_root/feed.out" | grep -aFq '✓' || fail 'feed did not tick Do not disturb'
-grep -aF 'Stay awake' "$test_root/feed.out" | grep -aFq '✓' && fail 'feed ticked Stay awake'
+head -1 "$test_root/feed.out" | grep -a '^Toggle' >/dev/null || fail 'feed lost its header'
+grep -aF 'Do not disturb' "$test_root/feed.out" | grep -aF '✓' >/dev/null || fail 'feed did not tick Do not disturb'
+grep -aF 'Stay awake' "$test_root/feed.out" | grep -aF '✓' >/dev/null && fail 'feed ticked Stay awake'
 if grep -q '^desktop-mode ' "$fx/calls"; then
   [[ $(grep -c '^notificationctl ' "$fx/calls") == 1 ]] ||
     fail 'the dnd guard ran its helper more than once per feed'
@@ -316,9 +342,9 @@ probes=$(wc -l <"$fx/calls")
 jq -e '[.. | objects | select(.id? == "trigger.toggle.stay-awake")] | length > 0' \
   "$test_root/dump.json" >/dev/null || fail 'dump lost the toggle rows'
 jq -r '[.. | objects | select(.id? == "trigger.toggle.bar" or .id? == "trigger.toggle.stay-awake") | .checked] | all' \
-  "$test_root/dump.json" | grep -qx true || fail 'dump did not tick the toggles that are on'
+  "$test_root/dump.json" | grep -x true >/dev/null || fail 'dump did not tick the toggles that are on'
 jq -r '[.. | objects | select(.id? == "trigger.toggle.notifications") | .checked] | any' \
-  "$test_root/dump.json" | grep -qx false || fail 'dump ticked a toggle that is off'
+  "$test_root/dump.json" | grep -x false >/dev/null || fail 'dump ticked a toggle that is off'
 # Six distinct guards, one helper call each: dnd, stay-awake x2 (on, off),
 # nightlight reads a file, bar, touchpad (guard + check), screensaver (own guard).
 ((probes <= 10)) || fail "dump ran $probes helper probes; the old status pipelines ran about 40"

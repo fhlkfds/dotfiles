@@ -47,11 +47,13 @@ set_on() {
   fi
 }
 
+# Probes read the producer's whole output (grep without -q): under pipefail an
+# early-exiting grep -q can SIGPIPE the producer and flip a match to "off".
 state() {
   local item=$1
   case "$item" in
     nightlight)
-      "$script_dir/night-light.sh" status | grep -q '^night-light: on' && printf 'on' || printf 'off'
+      "$script_dir/night-light.sh" status | grep '^night-light: on' >/dev/null && printf 'on' || printf 'off'
       ;;
     dnd)
       [[ -x $notificationctl_command ]] &&
@@ -63,7 +65,7 @@ state() {
       ;;
     screensaver)
       [[ -x $screensaver_toggle ]] &&
-        "$screensaver_toggle" status | grep -qx 'screensaver: on' && printf 'on' || printf 'off'
+        "$screensaver_toggle" status | grep -x 'screensaver: on' >/dev/null && printf 'on' || printf 'off'
       ;;
     touchpad)
       "$hyprctl_command" devices -j | jq -e \
