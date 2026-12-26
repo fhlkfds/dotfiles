@@ -13,10 +13,18 @@ import QtQuick
 // record.sh pokes the "record" IPC target (Bar.qml) when a recording starts or
 // stops, so the pill appears at once; the slow poll only clears it after a
 // recorder that died without going through `record stop`.
+//
+// While idle, the slow poll first checks that the pidfile exists (one async
+// file read, no process) and only runs the helper when it does. A missing file
+// is the one case that proves nothing is recording; anything else, including
+// an unreadable file, still asks the helper. The pid itself is never parsed
+// here.
 Singleton {
   id: root
 
   readonly property string script: Quickshell.env("HOME") + "/.config/hypr/scripts/capture/capture.sh"
+  // Same directory as CAPTURE_RUNTIME in capture/common.sh.
+  readonly property string pidFile: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/hypr-capture/record.pid"
 
   property bool recording: false
 
@@ -49,11 +57,44 @@ Singleton {
     stderr: StdioCollector {}
   }
 
+  // `probing` keeps any read the tick did not ask for (such as the load at
+  // startup) from firing the helper.
+  FileView {
+    id: pidProbe
+    path: root.pidFile
+    printErrors: false
+    property bool probing: false
+
+    onLoaded: {
+      if (!probing) return
+      probing = false
+      root.refresh()
+    }
+    onLoadFailed: function (error) {
+      if (!probing) return
+      probing = false
+      if (error !== FileViewError.FileNotFound)
+        root.refresh()
+    }
+  }
+
+  Component.onCompleted: refresh()
+
+  function poll() {
+    if (statusProc.running)
+      return
+    if (root.recording) {
+      statusProc.running = true
+      return
+    }
+    pidProbe.probing = true
+    pidProbe.reload()
+  }
+
   Timer {
     interval: 30000
     running: true
     repeat: true
-    triggeredOnStart: true
-    onTriggered: statusProc.running = true
+    onTriggered: root.poll()
   }
 }
