@@ -190,6 +190,47 @@ if NIGHT_LIGHT_LOCATION_FIXTURE="$test_root/ipinfo-bad.json" at 2026-09-27T19:02
 fi
 expect "$(<"$NIGHT_LIGHT_SCHEDULE_DIR/schedule.json")" "$saved_before" 'location after a failed detection'
 
+# The every-minute apply never loads the network stack. Only a real lookup does,
+# and it still saves a good answer and fails cleanly when the network is down.
+NIGHT_LIGHT_SCHEDULE_NOW=2026-09-27T19:03 python3 -c '
+import runpy, sys
+script = sys.argv[1]
+sys.argv = [script, "apply"]
+try:
+    runpy.run_path(script, run_name="__main__")
+except SystemExit as stop:
+    assert not stop.code, stop.code
+assert "urllib.request" not in sys.modules, "apply loaded the network stack"
+' "$schedule" >/dev/null || fail 'apply loaded the network stack, or failed'
+mkdir -p "$test_root/net"
+cat >"$test_root/net/sitecustomize.py" <<'PY'
+import io, json, os, urllib.error, urllib.request
+
+class Reply(io.BytesIO):
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        return False
+
+def urlopen(request, timeout=None):
+    assert request.full_url == "https://ipinfo.io/json", request.full_url
+    if os.environ["NET_STUB"] == "down":
+        raise urllib.error.URLError("network is unreachable")
+    return Reply(json.dumps({"loc": "42.3601,-71.0589", "city": "Boston", "region": "Massachusetts",
+                             "timezone": "America/New_York"}).encode())
+
+urllib.request.urlopen = urlopen
+PY
+if net_error=$(NET_STUB=down PYTHONPATH="$test_root/net" at 2026-09-27T19:04 detect-location 2>&1); then
+  fail 'a lookup with the network down exited zero'
+fi
+[[ "$net_error" == *'could not detect location'* && "$net_error" != *Traceback* ]] ||
+  fail "a lookup with the network down did not fail cleanly: $net_error"
+expect "$(<"$NIGHT_LIGHT_SCHEDULE_DIR/schedule.json")" "$saved_before" 'location after a lookup with the network down'
+NET_STUB=up PYTHONPATH="$test_root/net" at 2026-09-27T19:05 detect-location >/dev/null
+python3 -c 'import json,sys; l=json.load(open(sys.argv[1]))["location"]; assert l=={"latitude":42.3601,"longitude":-71.0589,"place":"Boston, Massachusetts","timezone":"America/New_York"}, l' \
+  "$NIGHT_LIGHT_SCHEDULE_DIR/schedule.json" || fail 'the network lookup did not save the detected location'
+
 reset dry-run
 before_calls=$(<"$FIXTURE_CALLS")
 dry_output=$(at 2026-09-27T19:00 set mode=sunset --dry-run)

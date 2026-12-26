@@ -35,7 +35,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import urllib.request
 from datetime import date, datetime, time, timedelta
 from contextlib import contextmanager
 from pathlib import Path
@@ -412,6 +411,8 @@ def detect_location() -> dict[str, Any]:
         if fixture:
             data = json.loads(Path(fixture).read_text())
         else:
+            import urllib.request  # only the login lookup needs the network stack
+
             request = urllib.request.Request(LOCATION_URL, headers={"Accept": "application/json"})
             # LOCATION_URL is a fixed HTTPS endpoint, never user-provided input.
             # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
