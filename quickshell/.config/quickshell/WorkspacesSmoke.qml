@@ -16,7 +16,7 @@ FloatingWindow {
   }
 
   WorkspacesModule {
-    id: module
+    id: bar
     workspaceList: window.fakeWorkspaces
     focusedWorkspaceId: window.fakeFocus
   }
@@ -45,7 +45,7 @@ FloatingWindow {
       }
       return out.join(",")
     }
-    function badges() { return badgesOf(module) }
+    function badges() { return badgesOf(bar) }
     // The badge items themselves, left to right, to tell kept from rebuilt.
     function cellsOf(mod) {
       const out = []
@@ -59,12 +59,12 @@ FloatingWindow {
 
     window.fakeWorkspaces = [1, 2, 3, 4, 6, 7, 9, 11, 17].map(id => fake(id, 1))
     check("every occupied workspace shows its number: " + badges(), badges() === "1,2,3,4,6,7,9,11,17")
-    check("focused cell is the accent pill", module.cellRepeater.itemAt(0).color.toString() === Theme.accent.toString())
-    check("unfocused cell paints no background", module.cellRepeater.itemAt(1).color.a === 0)
+    check("focused cell is the accent pill", bar.cellRepeater.itemAt(0).color.toString() === Theme.accent.toString())
+    check("unfocused cell paints no background", bar.cellRepeater.itemAt(1).color.a === 0)
 
     window.fakeFocus = 17
-    check("focus moves the pill", module.cellRepeater.itemAt(8).color.toString() === Theme.accent.toString()
-          && module.cellRepeater.itemAt(0).color.a === 0)
+    check("focus moves the pill", bar.cellRepeater.itemAt(8).color.toString() === Theme.accent.toString()
+          && bar.cellRepeater.itemAt(0).color.a === 0)
 
     window.fakeFocus = 5
     check("focused empty workspace gets a badge", badges() === "1,2,3,4,5,6,7,9,11,17")
@@ -87,18 +87,18 @@ FloatingWindow {
     // others stay the same items, in order, with the right pill.
     window.fakeFocus = 1
     window.fakeWorkspaces = [1, 3, 5, 8].map(id => fake(id, 1))
-    const kept = cellsOf(module)
+    const kept = cellsOf(bar)
     window.fakeFocus = 4
-    module.forceLayout()
-    const grown = cellsOf(module)
+    bar.forceLayout()
+    const grown = cellsOf(bar)
     check("a badge entering the middle keeps the others: " + badges(),
           badges() === "1,3,4,5,8" && grown[0] === kept[0] && grown[1] === kept[1]
           && grown[3] === kept[2] && grown[4] === kept[3])
     check("the new badge sits in order and holds the pill", leftToRight(grown)
           && grown[2].color.toString() === Theme.accent.toString() && grown[0].color.a === 0)
     window.fakeFocus = 3
-    module.forceLayout()
-    const shrunk = cellsOf(module)
+    bar.forceLayout()
+    const shrunk = cellsOf(bar)
     check("a badge leaving keeps the others: " + badges(),
           badges() === "1,3,5,8" && shrunk[0] === kept[0] && shrunk[1] === kept[1]
           && shrunk[2] === kept[2] && shrunk[3] === kept[3] && leftToRight(shrunk)
