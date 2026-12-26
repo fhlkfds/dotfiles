@@ -244,14 +244,34 @@ for bad in "index --path" "index --paths extra" "index extra"; do
     "$picker" $bad >/dev/null 2>&1 || assert_eq 2 "$?"
 done
 
-# A failing stage is an error, not a silent empty list; the next run recovers.
+# A failing stage is an error with nothing published, never a silent or partial
+# list; the next run recovers. Each stand-in prints half a row, then fails.
 mkdir -p "$test_root/failbin"
-printf '#!/bin/sh\nexit 1\n' > "$test_root/failbin/python3"
-chmod +x "$test_root/failbin/python3"
-if out="$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$paths_root" "$picker" index --paths 2>/dev/null)"; then
-    fail "a failing serializer was reported as success"
-fi
-assert_eq '' "$out"
+fail_stage() { # name, text printed before failing
+    printf '#!/bin/sh\nprintf "%%s" %s\nexit 1\n' "$2" > "$test_root/failbin/$1"
+    chmod +x "$test_root/failbin/$1"
+}
+good_valid="$(new_paths "$valid_root")"
+for stage in sort sed tr python3; do
+    for root in "$valid_root" "$paths_root"; do
+        # python3 only runs for a library with a name that is not UTF-8
+        [[ "$stage" != python3 || "$root" == "$paths_root" ]] || continue
+        for partial in '' "'[\"/half'" "'/half\\0'"; do
+            fail_stage "$stage" "$partial"
+            if out="$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$root" "$picker" index --paths 2>/dev/null)"; then
+                fail "index --paths succeeded with a failing $stage ($root)"
+            fi
+            assert_eq '' "$out"
+        done
+        rm -f "$test_root/failbin/$stage"
+    done
+done
+# iconv missing or failing is not a failure: the text is checked by python instead.
+printf '#!/bin/sh\nexit 127\n' > "$test_root/failbin/iconv"
+chmod +x "$test_root/failbin/iconv"
+assert_eq "$good_valid" "$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$valid_root" "$picker" index --paths 2>/dev/null)"
+rm -f "$test_root/failbin/iconv"
+assert_eq "$good_valid" "$(new_paths "$valid_root")"
 assert_eq "$((paths_count + 1 + invalid_names))" "$(legacy_items "$paths_root" | jq '.items | length')"
 assert_eq "$((paths_count + 1))" "$(new_paths "$paths_root" | jq 'length')"
 
