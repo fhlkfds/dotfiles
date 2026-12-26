@@ -20,8 +20,13 @@
 #   NM_ESCAPE_MULTILINE=1  escape `:` and `\` in `device show -t` values unless
 #                       `--escape no` was given (the documented tabular rule,
 #                       applied to multiline output too)
-#   NM_FAIL_SHOW=<dev>  `device show <dev>` fails as if the device vanished
+#   NM_FAIL_SHOW=<dev>  `device show <dev>` fails as if the device vanished (exit 10)
 #   NM_FAIL_SHOW_ONCE=<file>  same, once: the call deletes the file
+#   NM_FAIL_SHOW_CODE=8 make those `device show` failures exit 8 (NetworkManager
+#                       stopped answering after the inventory) instead of 10
+#   NM_FAIL_INVENTORY=1  `device status` exits 8, as if NetworkManager went away
+#                       after `general status` succeeded
+#   NM_FAIL_INVENTORY_ONCE=<file>  same, once: the call deletes the file
 #   NM_FAIL_ALL=1       every call fails as if NetworkManager were not running
 set -uo pipefail
 
@@ -59,6 +64,10 @@ case "$*" in
     printf '%s\n' "${NM_WIFI:-enabled}"
     ;;
   'device status')
+    if [[ ${NM_FAIL_INVENTORY:-} == 1 ]] || { [[ -n ${NM_FAIL_INVENTORY_ONCE:-} && -e $NM_FAIL_INVENTORY_ONCE ]] && rm -f -- "$NM_FAIL_INVENTORY_ONCE"; }; then
+      echo 'Error: NetworkManager is not running.' >&2
+      exit 8
+    fi
     while IFS=: read -r dev type state; do
       out=
       for f in ${fields//,/ }; do
@@ -69,12 +78,17 @@ case "$*" in
     ;;
   'device show '*)
     dev=${*:3}
-    if [[ -z $dev || ! -f $model/$dev.props || $dev == "${NM_FAIL_SHOW:-}" ]]; then
-      echo "Error: Device '$dev' not found." >&2
-      exit 10
-    fi
+    show_fails=false
+    [[ -z $dev || ! -f $model/$dev.props || $dev == "${NM_FAIL_SHOW:-}" ]] && show_fails=true
     if [[ -n ${NM_FAIL_SHOW_ONCE:-} && -e $NM_FAIL_SHOW_ONCE ]]; then
       rm -f -- "$NM_FAIL_SHOW_ONCE"
+      show_fails=true
+    fi
+    if "$show_fails"; then
+      if [[ ${NM_FAIL_SHOW_CODE:-10} == 8 ]]; then
+        echo 'Error: NetworkManager is not running.' >&2
+        exit 8
+      fi
       echo "Error: Device '$dev' not found." >&2
       exit 10
     fi

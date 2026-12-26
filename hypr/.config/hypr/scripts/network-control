@@ -60,14 +60,20 @@ wifi_iface() {
     awk -F: '$2 == "wifi" { print $1; exit }'
 }
 
-active_iface() {
+# Reads `device status` rows on stdin and prints the first connected Wi-Fi or
+# wired device.
+pick_active_iface() {
   local device type state
   while IFS=: read -r device type state; do
     if [[ ( $type == wifi || $type == ethernet ) && $state == connected ]]; then
       printf '%s\n' "$device"
       return
     fi
-  done < <("$nmcli_command" -t -f DEVICE,TYPE,STATE device status 2>/dev/null)
+  done
+}
+
+active_iface() {
+  pick_active_iface < <("$nmcli_command" -t -f DEVICE,TYPE,STATE device status 2>/dev/null)
 }
 
 # Sharing Wi-Fi has to follow the wireless device even when a wired link is
@@ -90,13 +96,14 @@ active_wifi_iface() {
 # raw, so the value is everything after the first colon and needs no unescaping.
 # Fields are matched by name, so the order nmcli prints them in does not matter.
 # Sets: dev_type dev_profile dev_ip dev_gateway dev_dns (newline separated).
-# Returns 1 when nmcli cannot show the device (it vanished, or nmcli failed).
+# Returns nmcli's own exit status when it cannot show the device: 10 means the
+# device is gone, anything else (8 is NetworkManager not running) is a failure.
 read_device() {
   local iface=$1 out line key value
   dev_type=""; dev_profile=""; dev_ip=""; dev_gateway=""; dev_dns=""
   out=$("$nmcli_command" -t --escape no \
     -f GENERAL.TYPE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS \
-    device show "$iface" 2>/dev/null) || return 1
+    device show "$iface" 2>/dev/null) || return $?
   while IFS= read -r line; do
     key=${line%%:*}
     value=${line#*:}
@@ -134,13 +141,15 @@ active_wifi_details() {
 }
 
 status() {
-  local general wifi_enabled iface conn_type state profile ssid signal ip gateway method dns
-  # The first read doubles as the "is NetworkManager answering" check: when it
-  # is not, fail so the panel says so instead of showing a made-up disconnect.
+  local general inventory wifi_enabled iface conn_type state profile ssid signal ip gateway method dns show_status
+  # Every failure of nmcli itself is an error the panel reports, not a made-up
+  # disconnect: the first read, the device inventory below, and any device read
+  # that fails for a reason other than "that device is gone".
   general=$("$nmcli_command" -t -f WIFI general status 2>/dev/null) || die 'NetworkManager is unavailable'
   wifi_enabled=false
   [[ ${general%%$'\n'*} == enabled ]] && wifi_enabled=true
-  iface=$(active_iface || true)
+  inventory=$("$nmcli_command" -t -f DEVICE,TYPE,STATE device status 2>/dev/null) || die 'NetworkManager is unavailable'
+  iface=$(pick_active_iface <<<"$inventory")
   conn_type=none
   state=disconnected
   profile=""
@@ -150,21 +159,26 @@ status() {
   gateway=""
   method=""
   dns=""
-  # No connected device, or it disappeared between the two reads: report a
-  # disconnected link instead of failing, so the panel can show it.
-  if [[ -n $iface ]] && read_device "$iface"; then
-    conn_type=${dev_type:-none}
-    state=connected
-    [[ $dev_profile != -- ]] && profile=$dev_profile
-    ip=$dev_ip
-    gateway=$dev_gateway
-    dns=$dev_dns
-    [[ -n $profile ]] && method=$("$nmcli_command" -g ipv4.method connection show "$profile" 2>/dev/null | head -n 1 || true)
-    if [[ $conn_type == wifi ]]; then
-      IFS=$'\t' read -r ssid signal < <(active_wifi_details "$iface")
-    fi
-  else
-    iface=""
+  if [[ -n $iface ]]; then
+    show_status=0
+    read_device "$iface" || show_status=$?
+    case $show_status in
+      0)
+        conn_type=${dev_type:-none}
+        state=connected
+        [[ $dev_profile != -- ]] && profile=$dev_profile
+        ip=$dev_ip
+        gateway=$dev_gateway
+        dns=$dev_dns
+        [[ -n $profile ]] && method=$("$nmcli_command" -g ipv4.method connection show "$profile" 2>/dev/null | head -n 1 || true)
+        if [[ $conn_type == wifi ]]; then
+          IFS=$'\t' read -r ssid signal < <(active_wifi_details "$iface")
+        fi
+        ;;
+      # The device disappeared between the two reads: report a disconnected link.
+      10) iface="" ;;
+      *) die 'NetworkManager is unavailable' ;;
+    esac
   fi
   jq -n \
     --arg type "$conn_type" --arg iface "$iface" --arg state "$state" \

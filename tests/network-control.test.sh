@@ -144,8 +144,10 @@ model_run | jq -e '.wifiEnabled and .connectionState == "disconnected" and .conn
 NM_WIFI=disabled model_run | jq -e '.wifiEnabled == false and .connectionState == "disconnected"' >/dev/null \
   || fail 'status ignored a disabled Wi-Fi radio'
 
-# The device vanishes between the two reads: report disconnected, then recover.
+# The device vanishes between the two reads (nmcli exit 10): report
+# disconnected, then recover.
 model_wifi
+: > "$NM_CALLS"
 NM_FAIL_SHOW=wlp2s0 model_run | jq -e '.connectionState == "disconnected" and .interface == "" and .dns == []' >/dev/null \
   || fail 'status failed when the device vanished between reads'
 touch "$test_root/vanish-once"
@@ -154,12 +156,39 @@ NM_FAIL_SHOW_ONCE="$test_root/vanish-once" model_run | jq -e '.connectionState =
 model_run | jq -e '.connectionState == "connected" and .profile == "Cafe;Net"' >/dev/null \
   || fail 'status did not recover once the device came back'
 
-# NetworkManager not answering is an error the panel reports, not a disconnect.
-if NM_FAIL_ALL=1 model_run >"$test_root/down.out" 2>"$test_root/down.err"; then
-  fail 'status reported success while NetworkManager was down'
-fi
-grep -Fq 'NetworkManager is unavailable' "$test_root/down.err" || fail 'status did not say NetworkManager is unavailable'
-[[ ! -s $test_root/down.out ]] || fail 'status printed output while NetworkManager was down'
+# NetworkManager not answering is an error the panel reports, never a disconnect
+# or any JSON: at the first read, after the inventory read, or after it has
+# listed a device and then stops answering the device read.
+expect_unavailable() {
+  local label=$1 out=$test_root/down.out err=$test_root/down.err
+  shift
+  if (declare -x "$@"; model_run) >"$out" 2>"$err"; then
+    fail "status exited 0 when NetworkManager went away ($label)"
+  fi
+  grep -Fq 'NetworkManager is unavailable' "$err" || fail "status did not say NetworkManager is unavailable ($label)"
+  [[ ! -s $out ]] || fail "status printed output when NetworkManager went away ($label)"
+}
+model_wifi
+expect_unavailable 'first read' NM_FAIL_ALL=1
+expect_unavailable 'inventory read' NM_FAIL_INVENTORY=1
+expect_unavailable 'device read' NM_FAIL_SHOW=wlp2s0 NM_FAIL_SHOW_CODE=8
+# A service that is gone for one refresh recovers on the next, in either place.
+touch "$test_root/inventory-once"
+NM_FAIL_INVENTORY_ONCE="$test_root/inventory-once" model_run >/dev/null 2>&1 && fail 'status survived a lost inventory read'
+model_run | jq -e '.connectionState == "connected" and .profile == "Cafe;Net"' >/dev/null \
+  || fail 'status did not recover after a lost inventory read'
+touch "$test_root/show-once"
+NM_FAIL_SHOW_ONCE="$test_root/show-once" NM_FAIL_SHOW_CODE=8 model_run >/dev/null 2>&1 && fail 'status survived a lost device read'
+model_run | jq -e '.connectionState == "connected" and .profile == "Cafe;Net"' >/dev/null \
+  || fail 'status did not recover after a lost device read'
+# A successful inventory with nothing connected is a normal disconnect, and
+# makes no device read.
+printf 'wlp2s0:wifi:disconnected\n' > "$model_dir/devices"
+: > "$NM_CALLS"
+model_run | jq -e '.connectionState == "disconnected" and .wifiEnabled == true' >/dev/null \
+  || fail 'an empty-but-successful inventory was not a normal disconnect'
+! grep -Fq 'device show' "$NM_CALLS" || fail 'a normal disconnect read a device'
+model_wifi
 
 scan=$(run scan)
 jq -e 'length == 2 and .[0].ssid == "Open Cafe" and .[0].security == "--" and .[1].security == "WPA2"' <<<"$scan" >/dev/null || fail 'scan JSON did not preserve connection options'
