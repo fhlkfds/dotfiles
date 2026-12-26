@@ -45,8 +45,10 @@ require_mac() {
 
 # Status runs every 1-2 seconds, and each helper process (grep, sed, a pipe's
 # extra shell) costs about a millisecond, so listings and `info` dumps are
-# parsed with shell builtins only. The only processes a status run starts are
-# bluetoothctl, upower and busctl probes, and one jq to build the JSON.
+# parsed with shell builtins only. A status run starts the bluetoothctl, upower
+# and busctl probes and jq (one to build the JSON, three when the LibrePods
+# fallback also reads the tray tooltip). A cold run that writes the icon cache
+# adds mkdir and mv.
 
 readonly device_line_re='^Device (([[:xdigit:]]{2}:){5}[[:xdigit:]]{2})( |$)'
 
@@ -280,8 +282,12 @@ status_json() {
     return 0
   fi
 
-  [[ "$controller" =~ (^|$'\n')[[:space:]]*Powered:[[:space:]]+yes ]] && powered=true
-  [[ "$controller" =~ (^|$'\n')[[:space:]]*Discovering:[[:space:]]+yes ]] && scanning=true
+  # Each flag is matched within one line, as the grep it replaces did: a bare
+  # `Powered:` followed by `yes` on the next line is not powered.
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*Powered:[[:space:]]+yes ]] && powered=true
+    [[ "$line" =~ ^[[:space:]]*Discovering:[[:space:]]+yes ]] && scanning=true
+  done <<< "$controller"
 
   local listing devices_raw
   declare -A paired_set=() connected_set=() trusted_set=()

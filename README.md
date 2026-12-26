@@ -204,8 +204,9 @@ Validate with `bash tests/librepods-battery.test.sh` and
 
 `bluetooth-control status` runs every 1.2 to 2 seconds while the panel is open or
 scanning, so it parses `bluetoothctl` output with shell builtins and starts only
-the `bluetoothctl`, `upower` and `busctl` probes plus one `jq`. The test fails if
-a status run starts `sed`, `grep` or similar helpers.
+the `bluetoothctl`, `upower` and `busctl` probes plus `jq` (one, or three when the
+LibrePods fallback runs); a cold run that writes the icon cache adds `mkdir` and
+`mv`. The test fails if a status run starts `sed`, `grep` or similar helpers.
 
 ## Volume and brightness OSD
 

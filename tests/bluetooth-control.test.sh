@@ -321,6 +321,34 @@ old_bluez=$(BLUETOOTH_FIXTURE_MODE=old-bluez run_backend status)
 jq -e '(.devices | length == 3) and .devices[0].trusted' <<< "$old_bluez" >/dev/null \
   || fail 'an unsupported "devices Trusted" filter was not ignored'
 
+# A flag whose value sits on the next line is not set (the regexes once spanned
+# line breaks): only `Powered: yes` / `Discovering: yes` on one line count.
+flag_bin="$test_root/flags/bin"
+mkdir -p "$flag_bin"
+cat > "$flag_bin/bluetoothctl" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  show) printf '%b' "$FLAG_SHOW" ;;
+esac
+exit 0
+SH
+chmod +x "$flag_bin/bluetoothctl"
+flags() {
+  FLAG_SHOW="$1" XDG_CACHE_HOME="$test_root/flags/cache" PATH="$flag_bin:$PATH" "$backend" status
+}
+split=$(flags 'Controller AA:BB:CC:DD:EE:FF\n\tPowered:\n\tyes\n\tDiscovering:\n yes\n')
+jq -e '.available and (.powered | not) and (.scanning | not)' <<< "$split" >/dev/null \
+  || fail 'a flag value on the next line was read as set'
+split=$(flags 'Controller AA:BB:CC:DD:EE:FF\n\tPowered: \n\n\tyes\n\tDiscovering:\n\n yes\n')
+jq -e '(.powered | not) and (.scanning | not)' <<< "$split" >/dev/null \
+  || fail 'a flag value after a blank line was read as set'
+same=$(flags 'Controller AA:BB:CC:DD:EE:FF\n  Powered:   yes\n\tDiscovering: yes\r\n')
+jq -e '.powered and .scanning' <<< "$same" >/dev/null \
+  || fail 'same-line Powered/Discovering flags were not read'
+off=$(flags 'Controller AA:BB:CC:DD:EE:FF\n\tPowered: no\n\tDiscovering: no\n')
+jq -e '(.powered | not) and (.scanning | not)' <<< "$off" >/dev/null \
+  || fail 'Powered/Discovering: no were read as set'
+
 # --- commands -----------------------------------------------------------------
 
 run_backend power off >/dev/null
