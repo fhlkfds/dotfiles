@@ -89,6 +89,10 @@ getent() {
 curl_mode=search
 curl() {
     local output="" previous="" argument
+    if [[ "$curl_mode" == previews ]]; then
+        previews_curl "$@"
+        return
+    fi
     printf '%s\n' "$*" >> "$test_root/curl.log"
     for argument in "$@"; do
         [[ "$previous" == -o ]] && output="$argument"
@@ -135,6 +139,315 @@ assert_eq wallhaven "$(jq -r '.items[1].kind' "$test_root/combined-results.json"
 search_wallpapers "space" 2 > "$test_root/page-two-results.json"
 assert_eq 1 "$(jq '.items | length' "$test_root/page-two-results.json")"
 assert_eq wallhaven "$(jq -r '.items[0].kind' "$test_root/page-two-results.json")"
+
+# --- Wallhaven previews: bounded parallel fetch ---------------------------
+# The fixture curl records how many previews are in flight at once, and can be
+# told to delay, fail, or empty out any one preview.
+conc_dir="$test_root/inflight"
+declare -A preview_delay=()
+preview_fail=""
+preview_empty=""
+previews_json="$test_root/previews.json"
+
+make_previews_json() {
+    printf '%s\n' "$@" | jq -Rn '{
+      data: [inputs | {
+        id: ., resolution: "1920x1080",
+        path: ("https://w.wallhaven.cc/full/" + . + ".png"),
+        thumbs: {large: ("https://th.wallhaven.cc/lg/" + . + ".jpg")}
+      }],
+      meta: {current_page: 1, last_page: 1}
+    }' > "$previews_json"
+}
+
+preview_stub() {
+    local output="$1" id="${1##*/}"
+    id="${id%.jpg}"
+    mkdir -p "$conc_dir"
+    mkdir "$conc_dir/$BASHPID"
+    find "$conc_dir" -mindepth 1 | wc -l >> "$test_root/peaks"
+    command sleep "${preview_delay[$id]:-0}"
+    rmdir "$conc_dir/$BASHPID"
+    printf '%s\n' "$id" >> "$test_root/finished"
+    case " $preview_fail " in *" $id "*) return 22 ;; esac
+    case " $preview_empty " in *" $id "*) : > "$output"; return 0 ;; esac
+    printf preview > "$output"
+}
+
+previews_curl() {
+    local output="" previous="" argument
+    printf '%s\n' "$*" >> "$test_root/curl.log"
+    for argument in "$@"; do
+        [[ "$previous" == -o ]] && output="$argument"
+        previous="$argument"
+    done
+    if [[ "$*" == *api/v1/search* ]]; then
+        cp "$previews_json" "$output"
+    else
+        preview_stub "$output"
+    fi
+}
+
+peak_in_flight() {
+    sort -n "$test_root/peaks" | tail -1
+}
+
+assert_no_search_temp() {
+    local leftover
+    for leftover in "$runtime_dir"/search.* "$runtime_dir"/response.* "$runtime_dir"/output.* \
+        "$runtime_dir"/previews.* "$runtime_dir"/wallhaven.*; do
+        [[ ! -e "$leftover" ]] || fail "search left $leftover behind"
+    done
+}
+
+run_previews() { # run a search with a fresh peak counter; prints nothing on failure
+    rm -rf "$conc_dir" "$test_root/peaks"
+    : > "$test_root/peaks"
+    : > "$test_root/finished"
+    : > "$test_root/curl.log"
+    search_wallhaven "sky" 1 > "$test_root/preview-results.json" 2> "$test_root/preview-results.err"
+}
+
+curl_mode=previews
+rm -rf "$runtime_dir"
+
+# The concurrency cap: only 1 to 8 is honoured; anything else, including
+# strings that overflow Bash arithmetic, falls back to the default.
+assert_eq 4 "$(env -u HYPR_WALLPAPER_PREVIEW_JOBS bash -c 'source "$1"; preview_job_limit' _ "$picker")"
+huge=18446744073709551616
+for pair in 1:1 3:3 8:8 9:4 10:4 99:4 0:4 -2:4 abc:4 "":4 2.5:4 " 3":4 "03":4 \
+    "$huge:4" "18446744073709551617:4" "9223372036854775808:4" "0$huge:4"; do
+    assert_eq "${pair#*:}" \
+        "$(HYPR_WALLPAPER_PREVIEW_JOBS="${pair%%:*}" bash -c 'source "$1"; preview_job_limit' _ "$picker")"
+done
+
+# Result order survives a reversed completion order, and the cap holds.
+ids=(p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11)
+make_previews_json "${ids[@]}"
+preview_delay=([p0]=0.4 [p1]=0.3 [p2]=0.2 [p3]=0.1)
+export HYPR_WALLPAPER_PREVIEW_JOBS=4
+run_previews || fail "parallel preview search failed"
+assert_eq "${ids[*]}" "$(jq -r '[.items[].id] | join(" ")' "$test_root/preview-results.json")"
+for id in "${ids[@]}"; do
+    [[ -s "$runtime_dir/previews/$id.jpg" ]] || fail "preview $id was not cached"
+done
+assert_eq 4 "$(peak_in_flight)"
+assert_eq 12 "$(grep -c -- 'th.wallhaven.cc' "$test_root/curl.log")"
+assert_no_search_temp
+
+# Every preview request keeps the HTTPS-only rules.
+grep -v api/v1/search "$test_root/curl.log" > "$test_root/preview-calls.log"
+assert_eq 12 "$(wc -l < "$test_root/preview-calls.log")"
+while IFS= read -r line; do
+    [[ "$line" == *"--proto =https"* && "$line" == *"--proto-redir =https"* && \
+        "$line" == *"https://th.wallhaven.cc/lg/"* ]] || fail "preview request was not HTTPS-only: $line"
+done < "$test_root/preview-calls.log"
+
+# A cap of one is the old serial behaviour.
+preview_delay=()
+HYPR_WALLPAPER_PREVIEW_JOBS=1 run_previews || fail "serial preview search failed"
+assert_eq 1 "$(peak_in_flight)"
+assert_eq "${ids[*]}" "$(jq -r '[.items[].id] | join(" ")' "$test_root/preview-results.json")"
+
+# An oversized or overflowing cap falls back to the default, so a typo cannot
+# start every curl at once or stall the search before it starts one.
+many=()
+for ((n = 0; n < 20; n++)); do many+=("m$n"); done
+make_previews_json "${many[@]}"
+for id in "${many[@]}"; do preview_delay[$id]=0.2; done
+HYPR_WALLPAPER_PREVIEW_JOBS=18446744073709551616 run_previews || fail "overflowing cap search failed"
+assert_eq 4 "$(peak_in_flight)"
+HYPR_WALLPAPER_PREVIEW_JOBS=99 run_previews || fail "oversized cap search failed"
+assert_eq 4 "$(peak_in_flight)"
+assert_eq 20 "$(jq '.items | length' "$test_root/preview-results.json")"
+preview_delay=()
+make_previews_json "${ids[@]}"
+
+# A failed and an empty preview are dropped; the rest keep their order.
+preview_fail="p3"
+preview_empty="p5"
+run_previews || fail "search with dropped previews failed"
+assert_eq "p0 p1 p2 p4 p6 p7 p8 p9 p10 p11" \
+    "$(jq -r '[.items[].id] | join(" ")' "$test_root/preview-results.json")"
+assert_missing "$runtime_dir/previews/p3.jpg"
+assert_missing "$runtime_dir/previews/p5.jpg"
+[[ -s "$runtime_dir/previews/p4.jpg" ]] || fail "surviving preview p4 was removed"
+assert_no_search_temp
+
+# Every preview fails: the search fails, the last good previews stay, nothing is left behind.
+preview_fail="${ids[*]}"
+preview_empty=""
+if run_previews; then
+    fail "search with no previews reported success"
+fi
+assert_contains "$test_root/preview-results.err" "No Wallhaven results found"
+[[ -s "$runtime_dir/previews/p4.jpg" ]] || fail "failed search removed the last good previews"
+assert_no_search_temp
+
+# Recovery: the next search works and replaces the old previews.
+preview_fail=""
+make_previews_json q0 q1 q2
+run_previews || fail "search after a failed one did not recover"
+assert_eq "q0 q1 q2" "$(jq -r '[.items[].id] | join(" ")' "$test_root/preview-results.json")"
+assert_missing "$runtime_dir/previews/p4.jpg"
+[[ -s "$runtime_dir/previews/q1.jpg" ]] || fail "recovered search did not cache q1"
+assert_no_search_temp
+
+# A repeated id is fetched once, and both entries are kept.
+make_previews_json q0 q1 q0 q2
+run_previews || fail "search with a repeated id failed"
+assert_eq 3 "$(grep -c -- 'th.wallhaven.cc' "$test_root/curl.log")"
+assert_eq "q0 q1 q0 q2" "$(jq -r '[.items[].id] | join(" ")' "$test_root/preview-results.json")"
+
+# A non-HTTPS thumbnail rejects the whole response before any preview is fetched.
+make_previews_json q0 q1
+jq '.data[1].thumbs.large = "http://th.wallhaven.cc/lg/q1.jpg"' "$previews_json" > "$previews_json.new"
+mv -- "$previews_json.new" "$previews_json"
+if run_previews; then
+    fail "plain-HTTP thumbnail was accepted"
+fi
+assert_contains "$test_root/preview-results.err" "invalid response"
+assert_eq 0 "$(grep -c -- 'th.wallhaven.cc' "$test_root/curl.log")"
+assert_no_search_temp
+
+# A slow straggler does not hold the other slots: every later preview starts
+# and finishes while it is still running, so it finishes last.
+make_previews_json "${ids[@]}"
+preview_delay=([p0]=0.8)
+HYPR_WALLPAPER_PREVIEW_JOBS=3 run_previews || fail "straggler search failed"
+assert_eq p0 "$(tail -1 "$test_root/finished")"
+assert_eq 12 "$(wc -l < "$test_root/finished")"
+assert_eq "${ids[*]}" "$(jq -r '[.items[].id] | join(" ")' "$test_root/preview-results.json")"
+preview_delay=()
+unset HYPR_WALLPAPER_PREVIEW_JOBS
+
+# Cancelling a search (WallpaperState signals the process when the user leaves
+# Wallhaven) at any point: during the API request, during the previews, with
+# TERM or HUP. Every curl dies, no temp path is left, nothing reaches stdout.
+# Then a fresh search must work as if nothing happened.
+cancel_bin="$test_root/cancel-bin"
+cancel_runtime="$test_root/cancel-runtime"
+mkdir -p "$cancel_bin"
+make_previews_json "${ids[@]}"
+cp "$previews_json" "$test_root/cancel.json"
+cat > "$cancel_bin/curl" <<STUB
+#!/bin/bash
+out=""
+for ((i = 1; i <= \$#; i++)); do
+    [[ "\${!i}" == -o ]] && { j=\$((i + 1)); out="\${!j}"; }
+done
+if [[ "\$*" == *api/v1/search* ]]; then
+    if [[ "\${CANCEL_PHASE:-}" != api ]]; then cp "$test_root/cancel.json" "\$out"; exit 0; fi
+else
+    [[ "\${CANCEL_PHASE:-}" != none ]] || { printf image > "\$out"; exit 0; }
+fi
+: > "$test_root/cancel-pids/\$\$"
+exec sleep 30
+STUB
+printf '#!/bin/bash\nexit 1\n' > "$cancel_bin/getent"
+printf '#!/bin/bash\nexit 0\n' > "$cancel_bin/notify-send"
+chmod +x "$cancel_bin"/*
+
+cancel_picker() { # SIGNAL PHASE EXPECTED_CURLS
+    local sig="$1" phase="$2" want="$3" status=0 pidfile leftover
+    rm -rf "$test_root/cancel-pids"
+    mkdir -p "$test_root/cancel-pids" "$cancel_runtime"
+    # A previous good search's previews must survive someone else's cancel.
+    mkdir -p "$cancel_runtime/previews"
+    printf old > "$cancel_runtime/previews/keep.jpg"
+    CANCEL_PHASE="$phase" PATH="$cancel_bin:$PATH" HYPR_WALLPAPER_DIR="$wallpaper_dir" \
+        HYPR_WALLPAPER_RUNTIME_DIR="$cancel_runtime" HYPR_WALLPAPER_PREVIEW_JOBS=4 \
+        "$picker" search sky 1 > "$test_root/cancel.out" 2> /dev/null &
+    picker_pid=$!
+    for _ in {1..100}; do
+        (($(find "$test_root/cancel-pids" -type f | wc -l) >= want)) && break
+        command sleep 0.05
+    done
+    assert_eq "$want" "$(find "$test_root/cancel-pids" -type f | wc -l)"
+    kill "-$sig" "$picker_pid"
+    wait "$picker_pid" || status=$?
+    case "$sig" in TERM) assert_eq 143 "$status" ;; HUP) assert_eq 129 "$status" ;; esac
+    assert_eq 0 "$(wc -c < "$test_root/cancel.out")"
+    for pidfile in "$test_root/cancel-pids"/*; do
+        ! kill -0 "${pidfile##*/}" 2>/dev/null || fail "$sig during $phase left curl ${pidfile##*/} running"
+    done
+    for leftover in "$cancel_runtime"/search.* "$cancel_runtime"/response.* "$cancel_runtime"/output.* \
+        "$cancel_runtime"/previews.* "$cancel_runtime"/wallhaven.*; do
+        [[ ! -e "$leftover" ]] || fail "$sig during $phase left $leftover behind"
+    done
+    [[ -s "$cancel_runtime/previews/keep.jpg" ]] || fail "$sig during $phase removed the earlier previews"
+}
+
+for sig in TERM HUP; do
+    cancel_picker "$sig" api 1
+    cancel_picker "$sig" previews 4
+done
+
+# The signal lands in the gap between starting a curl and recording its pid:
+# the hook sends TERM from inside track_search_pid, before the pid is stored.
+# The handler must still stop that curl (it finds it in the job table).
+gap_dir="$test_root/gap"
+gap_pids="$test_root/gap-pids"
+assert_gap_cancelled() { # LABEL STATUS CURLS_STARTED
+    local pid
+    assert_eq 143 "$2"
+    [[ -s "$gap_pids" ]] || fail "$1: no curl was started"
+    while read -r pid; do
+        ! kill -0 "$pid" 2>/dev/null || fail "$1: curl $pid survived the cancel"
+    done < "$gap_pids"
+    # Every curl was a 30 s sleeper, so "dead" means the cancel killed it.
+    assert_eq "$3" "$(wc -l < "$gap_pids")"
+    assert_missing "$gap_dir"
+}
+
+for phase in api previews; do
+    rm -rf "$gap_dir" "$gap_pids" "$test_root/cancel-pids"
+    mkdir -p "$gap_dir" "$test_root/cancel-pids"
+    gap_status=0
+    gap_expected=1
+    [[ "$phase" == api ]] || gap_expected=3
+    (
+        source "$picker"
+        # The file's curl function would shadow the slow stub on PATH.
+        unset -f curl
+        export CANCEL_PHASE="$phase" PATH="$cancel_bin:$PATH"
+        gap_starts=0
+        # Signal on the first API curl, or the third preview curl (two are already recorded).
+        gap_at=1
+        [[ "$phase" == api ]] || gap_at=3
+        track_search_pid() {
+            printf '%s\n' "$1" >> "$gap_pids"
+            gap_starts=$((gap_starts + 1))
+            ((gap_starts != gap_at)) || kill -TERM "$BASHPID"
+            search_pids[$1]="$2"
+        }
+        search_temp_paths=("$gap_dir")
+        begin_search_cancel
+        if [[ "$phase" == api ]]; then
+            tracked_curl -o "$gap_dir/response" https://wallhaven.cc/api/v1/search
+        else
+            download_previews "$gap_dir" "p0"$'\t'"https://x/p0" "p1"$'\t'"https://x/p1" \
+                "p2"$'\t'"https://x/p2" "p3"$'\t'"https://x/p3"
+        fi
+        exit 0
+    ) > /dev/null 2>&1 || gap_status=$?
+    assert_gap_cancelled "gap during $phase" "$gap_status" "$gap_expected"
+done
+
+# Recovery: the next search after a cancel returns full, fresh results.
+CANCEL_PHASE=none PATH="$cancel_bin:$PATH" HYPR_WALLPAPER_DIR="$wallpaper_dir" \
+    HYPR_WALLPAPER_RUNTIME_DIR="$cancel_runtime" "$picker" search sky 1 \
+    > "$test_root/recovered.json" 2> /dev/null || fail "search after a cancel failed"
+assert_eq "${ids[*]}" "$(jq -r '[.items[] | select(.kind == "wallhaven") | .id] | join(" ")' "$test_root/recovered.json")"
+[[ -s "$cancel_runtime/previews/p0.jpg" ]] || fail "recovered search did not cache previews"
+assert_missing "$cancel_runtime/previews/keep.jpg"
+for leftover in "$cancel_runtime"/search.*; do
+    [[ ! -e "$leftover" ]] || fail "recovered search left $leftover behind"
+done
+
+curl_mode=search
+rm -rf "$runtime_dir"
+search_wallhaven "space cats" 1 > /dev/null
 
 magick_ok=1
 magick() { ((magick_ok == 1)); }

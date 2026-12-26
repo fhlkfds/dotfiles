@@ -37,11 +37,134 @@ list_wallpapers() {
     printf '%s\n' "$json"
 }
 
-search_wallhaven() {
-    local query="$1" page="$2" response_tmp preview_tmp output_tmp ids_json
-    local id thumbnail
-    local -a downloaded=()
+# Preview thumbnails are fetched a few at a time: a serial loop waits out one
+# round trip per thumbnail, which is most of a search. A small cap keeps the
+# burst polite to Wallhaven and the process count bounded. 4 is the knee of
+# the measured curve (see the commit message); HYPR_WALLPAPER_PREVIEW_JOBS
+# exists for tests and benchmarks, not as a user setting.
+preview_jobs_default=4
 
+# Every background curl of a search (pid -> "api" or a preview id), and the
+# paths a cancelled search must remove. One handler covers the whole search.
+declare -A search_pids=()
+search_temp_paths=()
+# Ids whose preview arrived (completion order). Set by download_previews.
+preview_ids=()
+
+preview_job_limit() {
+    local jobs="${HYPR_WALLPAPER_PREVIEW_JOBS:-$preview_jobs_default}"
+    # One digit, 1 to 8, so a huge or odd value can never reach the arithmetic.
+    [[ "$jobs" =~ ^[1-8]$ ]] || jobs="$preview_jobs_default"
+    printf '%s\n' "$jobs"
+}
+
+# Waits for any one in-flight preview and keeps its file only if curl
+# succeeded and wrote something. The curls are this shell's only background
+# jobs. `wait -n` takes no pid list on purpose: bash 5.2 reports "no such job"
+# for a listed pid that already exited, which loses the preview.
+reap_preview() {
+    local dir="$1" pid="" status=0 id
+    wait -n -p pid || status=$?
+    if [[ -z "$pid" ]]; then
+        # No child is left at all, so nothing in flight can still finish.
+        search_pids=()
+        return
+    fi
+    [[ -n "${search_pids[$pid]:-}" ]] || return 0
+    id="${search_pids[$pid]}"
+    unset 'search_pids[$pid]'
+    if ((status == 0)) && [[ -s "$dir/$id.jpg" ]]; then
+        preview_ids+=("$id")
+    else
+        rm -f -- "$dir/$id.jpg"
+    fi
+}
+
+# SIGINT/SIGTERM/SIGHUP at any point in a search (the shell sends SIGTERM when
+# the user leaves Wallhaven): stop every curl, reap it, remove the search's
+# temp paths, and exit like the signal would, with nothing on stdout.
+cancel_search() {
+    local code="$1" running
+    # The shell's own job table, not search_pids: a signal can land after a
+    # curl has started but before its pid is recorded. These are only this
+    # script's background curls, so nothing unrelated is signalled.
+    running="$(jobs -p)"
+    [[ -z "$running" ]] || kill -- $running 2>/dev/null
+    wait 2>/dev/null
+    search_pids=()
+    if ((${#search_temp_paths[@]})); then
+        rm -rf -- "${search_temp_paths[@]}"
+    fi
+    exit "$code"
+}
+
+begin_search_cancel() {
+    trap 'cancel_search 130' INT
+    trap 'cancel_search 143' TERM
+    trap 'cancel_search 129' HUP
+}
+
+end_search_cancel() {
+    trap - INT TERM HUP
+    search_temp_paths=()
+}
+
+# The one place a started curl's pid is recorded (a test hook for the gap
+# between starting a curl and recording it).
+track_search_pid() {
+    search_pids[$1]="$2"
+}
+
+# Runs curl as a tracked background job and waits for it, so a signal during
+# the request is handled at once instead of after curl returns.
+tracked_curl() {
+    local pid status=0
+    curl "$@" &
+    pid=$!
+    track_search_pid "$pid" api
+    wait "$pid" || status=$?
+    unset 'search_pids[$pid]'
+    return "$status"
+}
+
+# download_previews DIR ROW...: each ROW is "ID<TAB>THUMBNAIL_URL". Fills
+# `preview_ids` with the ids that arrived, in completion order (the caller
+# selects by membership, so result order comes from the response).
+# A repeated id is fetched once, so two curls never write the same file.
+download_previews() {
+    local dir="$1" row id thumbnail limit
+    local -A seen=()
+    shift
+    limit="$(preview_job_limit)"
+    preview_ids=()
+    search_pids=()
+
+    for row in "$@"; do
+        id="${row%%$'\t'*}"
+        thumbnail="${row#*$'\t'}"
+        [[ -n "$id" && -z "${seen[$id]:-}" ]] || continue
+        seen["$id"]=1
+        while ((${#search_pids[@]} >= limit)); do
+            reap_preview "$dir"
+        done
+        curl -fsSL --proto '=https' --proto-redir '=https' \
+            --connect-timeout 5 --max-time 30 --retry 2 \
+            -o "$dir/$id.jpg" "$thumbnail" &
+        track_search_pid "$!" "$id"
+    done
+    while ((${#search_pids[@]})); do
+        reap_preview "$dir"
+    done
+}
+
+# All of a search's scratch files live under search.PID, a name known before
+# anything is created, so a cancel never misses a path that was mid-creation.
+search_wallhaven() {
+    local query="$1" page="$2" work ids_json
+    local -a rows=()
+    local row_text
+
+    preview_ids=()
     [[ -n "${query//[[:space:]]/}" && "$page" =~ ^[1-9][0-9]*$ ]] || {
         printf 'Invalid Wallhaven query or page\n' >&2
         return 1
@@ -51,20 +174,12 @@ search_wallhaven() {
         return 1
     fi
 
-    mkdir -p "$runtime_dir"
-    response_tmp="$(mktemp "$runtime_dir/response.XXXXXX")" || return 1
-    preview_tmp="$(mktemp -d "$runtime_dir/previews.XXXXXX")" || {
-        rm -f -- "$response_tmp"
-        return 1
-    }
-    output_tmp="$(mktemp "$runtime_dir/output.XXXXXX")" || {
-        rm -rf -- "$preview_tmp"
-        rm -f -- "$response_tmp"
-        return 1
-    }
+    work="$runtime_dir/search.$$"
+    rm -rf -- "$work"
+    mkdir -p "$work/previews" || return 1
 
     notify "Searching Wallhaven for: $query (page $page)"
-    if ! curl -fsSLG --proto '=https' --proto-redir '=https' \
+    if ! tracked_curl -fsSLG --proto '=https' --proto-redir '=https' \
         --connect-timeout 5 --max-time 30 "https://wallhaven.cc/api/v1/search" \
         --header "Cache-Control: no-cache" \
         --data-urlencode "q=$query" \
@@ -73,53 +188,44 @@ search_wallhaven() {
         --data-urlencode "purity=100" \
         --data-urlencode "sorting=relevance" \
         --data-urlencode "atleast=1920x1080" \
-        -o "$response_tmp"; then
-        rm -rf -- "$preview_tmp"
-        rm -f -- "$response_tmp" "$output_tmp"
+        -o "$work/response"; then
+        rm -rf -- "$work"
         notify "Wallhaven search failed"
         printf 'Wallhaven search failed\n' >&2
         return 1
     fi
 
-    if ! jq -e '.data | type == "array"' "$response_tmp" >/dev/null || \
+    if ! jq -e '.data | type == "array"' "$work/response" >/dev/null || \
         ! jq -e 'all(.data[];
           (.id | type == "string" and test("^[a-zA-Z0-9]+$")) and
           (.thumbs.large | type == "string" and startswith("https://")) and
           (.path | type == "string" and startswith("https://")))' \
-            "$response_tmp" >/dev/null || \
+            "$work/response" >/dev/null || \
         ! jq -e '.meta.current_page | type == "number" and . >= 1 and floor == .' \
-            "$response_tmp" >/dev/null || \
+            "$work/response" >/dev/null || \
         ! jq -e '.meta.last_page | type == "number" and . >= 1 and floor == .' \
-            "$response_tmp" >/dev/null; then
-        rm -rf -- "$preview_tmp"
-        rm -f -- "$response_tmp" "$output_tmp"
+            "$work/response" >/dev/null; then
+        rm -rf -- "$work"
         notify "Wallhaven returned an invalid response"
         printf 'Wallhaven returned an invalid response\n' >&2
         return 1
     fi
 
-    while IFS=$'\t' read -r id thumbnail; do
-        [[ -n "$id" ]] || continue
-        if curl -fsSL --proto '=https' --proto-redir '=https' \
-            --connect-timeout 5 --max-time 30 --retry 2 -o "$preview_tmp/$id.jpg" "$thumbnail" && \
-            [[ -s "$preview_tmp/$id.jpg" ]]; then
-            downloaded+=("$id")
-        else
-            rm -f -- "$preview_tmp/$id.jpg"
-        fi
-    done < <(jq -r '.data[] | [.id, .thumbs.large] | @tsv' "$response_tmp")
+    # No process substitution: it would be one more background job to wait for.
+    row_text="$(jq -r '.data[] | [.id, .thumbs.large] | @tsv' "$work/response")"
+    mapfile -t rows <<< "$row_text"
+    download_previews "$work/previews" "${rows[@]}"
 
-    if ((${#downloaded[@]} == 0)); then
-        rm -rf -- "$preview_tmp"
-        rm -f -- "$response_tmp" "$output_tmp"
+    if ((${#preview_ids[@]} == 0)); then
+        rm -rf -- "$work"
         notify "No Wallhaven results found"
         printf 'No Wallhaven results found\n' >&2
         return 1
     fi
 
     rm -rf -- "$runtime_dir/previews"
-    mv -- "$preview_tmp" "$runtime_dir/previews"
-    ids_json="$(printf '%s\n' "${downloaded[@]}" | jq -Rsc 'split("\n")[:-1]')"
+    mv -- "$work/previews" "$runtime_dir/previews"
+    ids_json="$(printf '%s\n' "${preview_ids[@]}" | jq -Rsc 'split("\n")[:-1]')"
     if ! jq --arg dir "$runtime_dir/previews" --argjson ids "$ids_json" '
       {
         page: .meta.current_page,
@@ -137,34 +243,46 @@ search_wallhaven() {
             wallpaper: ($dir + "/" + .id + ".jpg")
           }
         ]
-      }' "$response_tmp" > "$output_tmp"; then
-        rm -f -- "$response_tmp" "$output_tmp"
+      }' "$work/response" > "$work/output"; then
+        rm -rf -- "$work"
         notify "Wallhaven returned an invalid response"
         printf 'Wallhaven returned an invalid response\n' >&2
         return 1
     fi
-    cat "$output_tmp"
-    rm -f -- "$response_tmp" "$output_tmp"
+    cat "$work/output"
+    rm -rf -- "$work"
 }
 
 search_wallpapers() {
-    local query="$1" page="$2" local_json wallhaven_json
+    local query="$1" page="$2" local_json status
 
     local_json="$(list_wallpapers)" || return 1
-    wallhaven_json="$(search_wallhaven "$query" "$page")" || return 1
-
-    jq -n --arg query "$query" --argjson page "$page" \
-        --argjson local "$local_json" --argjson wallhaven "$wallhaven_json" '
-      ($query | ascii_downcase) as $needle |
-      $wallhaven |
-      .items = (
-        (if $page == 1 then
-          [$local.items[] |
-            select(((.name + " " + .path) | ascii_downcase) | contains($needle))]
-        else
-          []
-        end) + .items
-      )'
+    # Runs in this shell, not in $(...): a signal has to reach the code that
+    # owns the curls, or they outlive a cancelled search.
+    mkdir -p "$runtime_dir"
+    search_temp_paths=("$runtime_dir/search.$$" "$runtime_dir/search.$$.json")
+    begin_search_cancel
+    if search_wallhaven "$query" "$page" > "$runtime_dir/search.$$.json"; then
+        jq -n --arg query "$query" --argjson page "$page" \
+            --argjson local "$local_json" \
+            --slurpfile wallhaven "$runtime_dir/search.$$.json" '
+          ($query | ascii_downcase) as $needle |
+          $wallhaven[0] |
+          .items = (
+            (if $page == 1 then
+              [$local.items[] |
+                select(((.name + " " + .path) | ascii_downcase) | contains($needle))]
+            else
+              []
+            end) + .items
+          )'
+        status=$?
+    else
+        status=1
+    fi
+    rm -rf -- "${search_temp_paths[@]}"
+    end_search_cancel
+    return "$status"
 }
 
 download_wallhaven() {

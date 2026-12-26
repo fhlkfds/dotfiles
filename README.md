@@ -389,6 +389,10 @@ contagion, for when the model outlines a building or a bridge. Maps are cached
 in `~/.cache/wallfx`. `quickshell ipc call wallfx stats` reports the frame
 rate of the last transition.
 
+A Wallhaven search fetches its 24 preview thumbnails four at a time, which
+cuts a search from about 24 round trips to about 6. A cancelled search stops its
+downloads and removes its temporary files.
+
 Validate with `bash tests/wallpaper-fx.test.sh`, `python3 tests/wallfx.test.py`
 and `bash tests/hypr-wallpaper-picker.test.sh`.
 
