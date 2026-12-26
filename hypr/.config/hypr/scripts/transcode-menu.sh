@@ -72,9 +72,10 @@ selected_number=${selection%%$'\t'*}
 [[ "$selected_number" =~ ^[0-9]{6}$ ]] || exit 0
 selected_index=$((10#$selected_number))
 ((selected_index >= 1)) || exit 0
-# Read only as far as the chosen row, without starting another process.
-mapfile -d '' -t -n "$selected_index" selected_paths < "$index_file"
-selected_path=${selected_paths[selected_index - 1]:-}
+# Skip to the chosen row and keep only it, so memory stays flat on huge lists,
+# without starting another process.
+mapfile -d '' -t -s "$((selected_index - 1))" -n 1 selected_paths < "$index_file"
+selected_path=${selected_paths[0]:-}
 [[ -n "$selected_path" ]] || exit 0
 
 extension="${selected_path##*.}"
