@@ -102,6 +102,17 @@ QtObject {
     smoke.check("the selected row is still the same row",
                 KeybindsState.selected.description === "quick notes")
 
+    // The clamp a rebuild would apply still applies when the rebuild is skipped.
+    KeybindsState.selectedIndex = 135
+    smoke.open(0, smoke.collectorText())
+    smoke.check("unchanged output still clamps an out-of-range selection",
+                KeybindsState.selectedIndex === 0)
+    smoke.check("the clamped selection is a real row", KeybindsState.selected !== null)
+    KeybindsState.selectedIndex = 3
+    smoke.open(0, smoke.collectorText())
+    smoke.check("unchanged output keeps the last valid selection", KeybindsState.selectedIndex === 3)
+    KeybindsState.selectedIndex = 2
+
     // --- changed bytes -----------------------------------------------------
     const changedBefore = smoke.rowsEvents
     smoke.open(0, smoke.changedText())
@@ -192,6 +203,14 @@ QtObject {
     smoke.open(0, "null")
     smoke.check("non-list JSON empties the rows without a fallback",
                 KeybindsState.rows.length === 0 && FakeIo.count("hyprctl binds") === 0)
+    const nonList = smoke.rowsEvents
+    KeybindsState.selectedIndex = 7
+    smoke.open(0, "null")
+    smoke.check("the same non-list JSON is never treated as unchanged",
+                smoke.rowsEvents === nonList + 1)
+    smoke.check("non-list JSON leaves the selection unclamped, as before",
+                KeybindsState.selectedIndex === 7)
+    KeybindsState.selectedIndex = 0
     smoke.open(0, smoke.collectorText())
     smoke.check("a list after non-list JSON rebuilds",
                 smoke.descriptions() === "terminal,calculator,quick notes,timer")

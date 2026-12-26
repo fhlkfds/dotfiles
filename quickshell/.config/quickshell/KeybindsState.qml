@@ -192,10 +192,15 @@ Singleton {
           // which is nearly every open. Rebuilding the same rows would still
           // reparse, re-rank and replace the array every consumer rebinds to.
           const text = collectorOut.text
-          if (text !== root.builtFrom) {
-            root.build(JSON.parse(text))
-            // After build(): assigning rows cleared the marker.
-            root.builtFrom = text
+          if (text === root.builtFrom) {
+            root.clampSelection()
+          } else {
+            const binds = JSON.parse(text)
+            root.build(binds)
+            // After build(): assigning rows cleared the marker. A non-list
+            // empties the rows without the clamp, so it is never reused.
+            if (Array.isArray(binds))
+              root.builtFrom = text
           }
           root.lastError = ""
           return
@@ -495,6 +500,10 @@ Singleton {
     })
 
     root.rows = list
+    root.clampSelection()
+  }
+
+  function clampSelection() {
     if (root.selectedIndex >= root.filtered.length)
       root.selectedIndex = 0
   }

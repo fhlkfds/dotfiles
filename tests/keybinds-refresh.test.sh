@@ -46,13 +46,19 @@ mkdir -p "$work/modules"
 cp -r "$fixtures/qml-fake-quickshell/Quickshell" "$work/modules/"
 
 log="$work/smoke.log"
+status=0
 (
   cd "$work"
   export QML_IMPORT_PATH="$work/modules${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
   export QT_QPA_PLATFORM=offscreen QT_MESSAGE_PATTERN='%{message}'
   timeout 30 "$qml_bin" --apptype core KeybindsRefreshSmoke.qml
-) >"$log" 2>&1 || true
+) >"$log" 2>&1 || status=$?
 
+# A crash, a timeout (124) or a bad exit after the success line is still a failure.
+if ((status != 0)); then
+  cat "$log" >&2
+  fail "qml exited with status $status"
+fi
 grep -q '^FAIL' "$log" && { cat "$log" >&2; fail 'refresh smoke reported failures'; }
 grep -q 'ok: KeybindsState collector refresh' "$log" \
   || { cat "$log" >&2; fail 'refresh smoke did not finish'; }
