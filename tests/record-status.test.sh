@@ -107,6 +107,26 @@ for junk in '' '\n' 'abc\n' '0\n' '-1\n' '01\n' "../$$\n" "0$$\n" "$$ $$\n" " $$
   PIDFILE_CONTENT=$junk expect "garbage pidfile: $junk" idle cleared
 done
 
+# --- NUL bytes: dropped from the pid, as $(cat) did, never a truncation -----------------------
+# "<pid>\0junk" is "<pid>junk" (not a pid); "<pid>\0" and "\0<pid>" are the pid.
+proc_fixture "$$" gpu-screen-recorder
+PIDFILE_CONTENT="$$\x00junk\n" expect 'NUL then junk' idle cleared
+PIDFILE_CONTENT="$$\x00" expect 'trailing NUL' recording kept
+PIDFILE_CONTENT="$$\x00\x00\n" expect 'trailing NULs' recording kept
+PIDFILE_CONTENT="\x00$$\n" expect 'leading NUL' recording kept
+PIDFILE_CONTENT="1\x002\n" expect 'NUL inside digits' idle cleared
+PIDFILE_CONTENT="$$\n\x00\n$$\n" expect 'NUL between lines' idle cleared
+PIDFILE_CONTENT="\x00" expect 'only NUL' idle cleared
+# stop must not treat a NUL-truncated pid as the recorder (no signal is sent:
+# the file is rejected, so there is nothing to kill).
+for content in "$$\x00junk\n" "1\x002\n"; do
+  printf '%b' "$content" > "$pidfile"
+  rc=0
+  bash "$capture_dir/record.sh" stop >/dev/null 2>&1 </dev/null || rc=$?
+  [[ $rc != 0 ]] || fail 'NUL pidfile: stop succeeded'
+  [[ ! -e $pidfile ]] || fail 'NUL pidfile: stop left the pidfile'
+done
+
 # --- lost process ------------------------------------------------------------------
 unset PIDFILE_CONTENT
 rm -rf "$CAPTURE_PROC_ROOT"

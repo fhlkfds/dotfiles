@@ -30,9 +30,11 @@ capture_process_matches() {
 # effect so the next toggle starts cleanly instead of refusing forever.
 record_pid() {
   [ -f "$PIDFILE" ] || return 1
-  local pid=""
-  # The whole file, minus trailing newlines (what $(cat) gave), without a fork.
-  IFS= read -r -d '' pid 2>/dev/null <"$PIDFILE" || true
+  local pid="" chunk=""
+  # The value $(cat) gave, without a fork: NUL bytes dropped (a read stops at
+  # each one, so join the pieces), trailing newlines stripped. The group's
+  # redirects keep a missing or unreadable file's error off stderr.
+  { while IFS= read -r -d '' chunk; do pid+=$chunk; done; pid+=$chunk; } 2>/dev/null <"$PIDFILE" || pid=""
   pid=${pid%"${pid##*[!$'\n']}"}
   if capture_process_matches "$pid" "$RECORDER"; then
     printf '%s' "$pid"
