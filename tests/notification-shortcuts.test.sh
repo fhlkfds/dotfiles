@@ -198,11 +198,25 @@ cat >"$stub/driver.qml" <<'EOF'
 import QtQml
 import "notifications" as N
 
+// The verdict is the process exit code, never the console output: Qt may send
+// console.log to journald, drop it under logging rules, or prefix it. 42 means
+// all 18 checks passed; 43 a check failed or fewer ran; 44 the watchdog fired;
+// 45 the driver threw. console.log keeps the readable per-check lines.
 QtObject {
   id: app
+  readonly property int expectedChecks: 18
+  property int passes: 0
+  property int failures: 0
   property var shortcuts: N.NotificationShortcuts { id: group }
-  function check(label, ok) { console.log((ok ? "NS-CHECK ok   " : "NS-CHECK FAIL ") + label) }
-  Component.onCompleted: {
+  function check(label, ok) {
+    if (ok) passes++; else failures++
+    console.log((ok ? "NS-CHECK ok   " : "NS-CHECK FAIL ") + label)
+  }
+  property Timer watchdog: Timer {
+    interval: 15000; running: true
+    onTriggered: { console.log("NS-CHECK FAIL driver did not finish"); Qt.exit(44) }
+  }
+  function run() {
     const byName = {}
     for (let i = 0; i < group.data.length; i++) byName[group.data[i].name] = group.data[i]
     const expected = [
@@ -229,23 +243,33 @@ QtObject {
     group.service = other
     byName["notification-dismiss-one"].pressed()
     check("service property redirects the call", other.calls.length === 1)
-    Qt.quit()
+  }
+  Component.onCompleted: {
+    try { run() } catch (e) { console.log("NS-CHECK FAIL driver threw: " + e); Qt.exit(45); return }
+    console.log("NS-CHECK count " + passes + " passed, " + failures + " failed, " + expectedChecks + " expected")
+    Qt.exit(passes === expectedChecks && failures === 0 ? 42 : 43)
   }
 }
 EOF
 log="$test_root/qml.log"
-QML_IMPORT_PATH="$stub${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" QT_QPA_PLATFORM=offscreen timeout 30 "$qml_bin" "$stub/driver.qml" >"$log" 2>&1 || {
-  cat "$log" >&2
-  fail 'qml could not run the shortcut driver'
-}
-cat "$log"
-# Qt may prefix console.log lines ("qml: ", a timestamp, a type), so match the
-# token anywhere on the line. Any failing check or QML error fails the test.
-if grep -Fq 'NS-CHECK FAIL' "$log"; then fail 'a shortcut did not dispatch to the service'; fi
-if grep -Eq 'TypeError|ReferenceError|SyntaxError|is not a function|Unable to assign|is not installed' "$log"; then
-  fail 'qml reported an error while running the shortcut driver'
+# QT_LOGGING_TO_CONSOLE and QT_FORCE_STDERR_LOGGING ask Qt for stderr output, for
+# the readable lines only; the exit code below decides the test either way.
+qml_rc=0
+QML_IMPORT_PATH="$stub${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" QT_QPA_PLATFORM=offscreen \
+  QT_LOGGING_TO_CONSOLE=1 QT_FORCE_STDERR_LOGGING=1 \
+  timeout 30 "$qml_bin" "$stub/driver.qml" >"$log" 2>&1 || qml_rc=$?
+if [[ -s $log ]]; then
+  cat "$log"
+else
+  printf 'note: qml printed no console output; the verdict is its exit code\n'
 fi
-passed=$(grep -Fc 'NS-CHECK ok' "$log" || true)
-[[ $passed -eq 18 ]] || fail "expected 18 passing checks, got $passed"
+case $qml_rc in
+  42) ;;
+  43) fail 'a shortcut check failed, or fewer than 18 checks ran' ;;
+  44) fail 'the shortcut driver did not finish (watchdog)' ;;
+  45) fail 'the shortcut driver threw' ;;
+  124) fail 'qml timed out running the shortcut driver' ;;
+  *) fail "qml exited $qml_rc without the success code 42 (driver never finished, or qml could not load it)" ;;
+esac
 ((static_failed == 0)) || fail 'wiring cross-check failed'
 printf 'ok: notification shortcuts dispatch to the service under Qt\n'
