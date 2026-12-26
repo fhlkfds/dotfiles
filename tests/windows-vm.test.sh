@@ -32,7 +32,23 @@ fi
 case "${1:-} ${2:-}" in
   'compose version') printf 'Docker Compose version fixture\n' ;;
   'info ') exit 0 ;;
-  'ps --all') printf 'fixture-container\n' ;;
+  'ps --all')
+    if [[ " $* " == *' --format {{.State}} '* ]]; then
+      if [[ -n "${WINDOWS_VM_TEST_PS_STATES+x}" ]]; then
+        printf '%b' "$WINDOWS_VM_TEST_PS_STATES"
+      elif [[ -r "${WINDOWS_VM_TEST_STATE_FILE:-}" ]]; then
+        cat "$WINDOWS_VM_TEST_STATE_FILE"
+      else
+        printf '%s\n' "${WINDOWS_VM_TEST_CONTAINER_STATUS:-running}"
+      fi
+      if [[ "${WINDOWS_VM_TEST_PS_EXIT:-0}" != 0 ]]; then
+        printf 'daemon unreachable\n' >&2
+        exit "$WINDOWS_VM_TEST_PS_EXIT"
+      fi
+    else
+      printf 'fixture-container\n'
+    fi
+    ;;
   'inspect --format')
     if [[ -r "${WINDOWS_VM_TEST_STATE_FILE:-}" ]]; then
       cat "$WINDOWS_VM_TEST_STATE_FILE"
@@ -84,6 +100,7 @@ cat > "$test_root/bin/timeout" <<'SH'
 #!/usr/bin/env bash
 shift
 if [[ "${1:-}" == bash ]]; then
+  printf 'probe %s\n' "$*" >> "$WINDOWS_VM_TEST_CALLS"
   exit "${WINDOWS_VM_TEST_PORT_STATUS:-1}"
 fi
 exec "$@"
@@ -104,6 +121,97 @@ export WINDOWS_VM_SHARE_DIR="$test_root/home/Windows"
 "$helper" status --bar > "$test_root/bar-unconfigured.out"
 [[ $(<"$test_root/bar-unconfigured.out") == off ]] || fail 'unconfigured bar status was not off'
 grep -q '^docker ' "$calls" && fail 'unconfigured bar status still queried docker'
+: > "$calls"
+
+# A configured bar poll is one fresh docker call and a port probe only while
+# the container runs. The fixture config makes this work without /dev/kvm.
+bar_config="$test_root/bar-config"
+mkdir -p "$bar_config"
+printf 'WINDOWS_RDP_PORT=3390\n' > "$bar_config/settings.env"
+: > "$bar_config/credentials.env"
+bar_ps='docker ps --all --format {{.State}} --filter label=com.docker.compose.project=windows-vm --filter label=com.docker.compose.service=windows'
+bar_probe='probe bash -c exec 3<>/dev/tcp/127.0.0.1/3390'
+bar_status() { # <expected phase> <label>; the fixture is set by the caller
+  : > "$calls"
+  got=$(WINDOWS_VM_CONFIG_DIR="$bar_config" "$helper" status --bar)
+  [[ "$got" == "$1" ]] || fail "bar status for $2 was [$got], expected [$1]"
+}
+bar_calls() { # <label> <expected calls...>; exact, in order
+  local label="$1" expected
+  shift
+  expected=$(printf '%s\n' "$@")
+  [[ "$(<"$calls")" == "$expected" ]] || fail "bar calls for $label were [$(<"$calls")], expected [$expected]"
+}
+
+# Every phase: off unless running; ready or starting by the RDP port.
+export WINDOWS_VM_TEST_PORT_STATUS=1
+for state in created exited paused restarting removing dead; do
+  WINDOWS_VM_TEST_CONTAINER_STATUS=$state bar_status off "$state"
+  bar_calls "$state" "$bar_ps"
+done
+WINDOWS_VM_TEST_PS_STATES='' bar_status off 'no container'
+bar_calls 'no container' "$bar_ps"
+WINDOWS_VM_TEST_CONTAINER_STATUS=running WINDOWS_VM_TEST_PORT_STATUS=1 bar_status starting 'running, RDP closed'
+bar_calls 'running, RDP closed' "$bar_ps" "$bar_probe"
+WINDOWS_VM_TEST_CONTAINER_STATUS=running WINDOWS_VM_TEST_PORT_STATUS=0 bar_status ready 'running, RDP open'
+bar_calls 'running, RDP open' "$bar_ps" "$bar_probe"
+
+# Only the first result counts, whichever way the list is ordered.
+WINDOWS_VM_TEST_PS_STATES='exited\nrunning\n' WINDOWS_VM_TEST_PORT_STATUS=0 bar_status off 'first result exited'
+bar_calls 'first result exited' "$bar_ps"
+WINDOWS_VM_TEST_PS_STATES='running\nexited\n' WINDOWS_VM_TEST_PORT_STATUS=0 bar_status ready 'first result running'
+bar_calls 'first result running' "$bar_ps" "$bar_probe"
+
+# A Docker error is "off" with no RDP probe, even if stdout carried a state.
+# First prove the fixture really prints the state before it fails.
+fixture_out=$(WINDOWS_VM_TEST_PS_EXIT=1 WINDOWS_VM_TEST_PS_STATES='running\n' \
+  "$test_root/bin/docker" ps --all --format '{{.State}}' 2>/dev/null || true)
+[[ "$fixture_out" == running ]] || fail "error fixture printed [$fixture_out] instead of its requested state"
+: > "$calls"
+WINDOWS_VM_TEST_PS_EXIT=1 WINDOWS_VM_TEST_PORT_STATUS=0 bar_status off 'docker error'
+bar_calls 'docker error' "$bar_ps"
+WINDOWS_VM_TEST_PS_EXIT=1 WINDOWS_VM_TEST_PS_STATES='running\n' WINDOWS_VM_TEST_PORT_STATUS=0 bar_status off 'docker error with output'
+bar_calls 'docker error with output' "$bar_ps"
+
+# No docker binary at all: off, with nothing to call. This PATH leaves out
+# /usr/bin, where the real docker lives, and links only what the bar path
+# needs to start the helper.
+mkdir -p "$test_root/bin-nodocker"
+for tool in bash realpath sed tail; do
+  ln -s "$(command -v "$tool")" "$test_root/bin-nodocker/$tool"
+done
+[[ ! -e "$test_root/bin-nodocker/docker" ]] || fail 'no-docker PATH contains docker'
+: > "$calls"
+got=$(PATH="$test_root/bin-nodocker" WINDOWS_VM_CONFIG_DIR="$bar_config" "$helper" status --bar)
+[[ "$got" == off && ! -s "$calls" ]] || fail "bar status without docker was [$got] with calls [$(<"$calls")]"
+
+# One container going through its life: each poll is fresh, never cached.
+state_file="$test_root/bar-life"
+export WINDOWS_VM_TEST_STATE_FILE="$state_file"
+sequence=('created off 1' 'running starting 1' 'running starting 1' 'running ready 0' 'running starting 1'
+  'paused off 0' 'running ready 0' 'exited off 0')
+for step in "${sequence[@]}"; do
+  read -r state phase port_status <<< "$step"
+  printf '%s\n' "$state" > "$state_file"
+  WINDOWS_VM_TEST_PORT_STATUS=$port_status bar_status "$phase" "life $state/$port_status"
+  if [[ "$state" == running ]]; then
+    bar_calls "life $state" "$bar_ps" "$bar_probe"
+  else
+    bar_calls "life $state" "$bar_ps"
+  fi
+done
+unset WINDOWS_VM_TEST_STATE_FILE
+
+# Full diagnostics keep their own checks: compose, daemon, id, inspect.
+: > "$calls"
+WINDOWS_VM_TEST_CONTAINER_STATUS=running WINDOWS_VM_TEST_PORT_STATUS=0 \
+  WINDOWS_VM_CONFIG_DIR="$bar_config" "$helper" status > "$test_root/status-full.out"
+assert_contains "$test_root/status-full.out" 'Container:     running'
+assert_contains "$test_root/status-full.out" 'RDP:           ready (127.0.0.1:3390)'
+bar_calls 'full status' 'docker compose version' 'docker info' \
+  'docker ps --all --quiet --filter label=com.docker.compose.project=windows-vm --filter label=com.docker.compose.service=windows' \
+  'docker inspect --format {{.State.Status}} fixture-container' "$bar_probe"
+unset WINDOWS_VM_TEST_PORT_STATUS
 : > "$calls"
 export WINDOWS_VM_NONINTERACTIVE=1
 export WINDOWS_VM_INSTALL_PASSWORD="fixture 'secret'"
@@ -159,17 +267,6 @@ assert_contains "$test_root/status.out" 'Installed:     yes'
 assert_contains "$test_root/status.out" 'KVM:'
 assert_contains "$test_root/status.out" "$WINDOWS_VM_SHARE_DIR"
 assert_contains "$test_root/status.out" '127.0.0.1:3389'
-
-# The bar needs one stable phase, not a second copy of Docker/RDP detection.
-WINDOWS_VM_TEST_CONTAINER_STATUS=running WINDOWS_VM_TEST_PORT_STATUS=0 \
-  "$helper" status --bar > "$test_root/bar-ready.out"
-[[ $(<"$test_root/bar-ready.out") == ready ]] || fail 'bar status did not report ready RDP'
-WINDOWS_VM_TEST_CONTAINER_STATUS=running WINDOWS_VM_TEST_PORT_STATUS=1 \
-  "$helper" status --bar > "$test_root/bar-starting.out"
-[[ $(<"$test_root/bar-starting.out") == starting ]] || fail 'bar status did not report startup progress'
-WINDOWS_VM_TEST_CONTAINER_STATUS=stopped WINDOWS_VM_TEST_PORT_STATUS=0 \
-  "$helper" status --bar > "$test_root/bar-off.out"
-[[ $(<"$test_root/bar-off.out") == off ]] || fail 'bar status showed a stopped VM'
 
 # Scale mapping uses only values FreeRDP supports.
 for pair in '1 100' '1.4 140' '1.8 180'; do
