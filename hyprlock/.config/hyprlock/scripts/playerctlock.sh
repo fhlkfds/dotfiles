@@ -8,16 +8,18 @@ if [ $# -eq 0 ]; then
     exit 1
 fi
 
-# Function to get metadata using playerctl
+# Function to get metadata using playerctl; the value is left in REPLY.
+# `exec` swaps the command-substitution subshell for playerctl, so a query
+# costs one process instead of two (a redirect alone defeats bash's shortcut).
 get_metadata() {
     key=$1
-    playerctl metadata --format "{{ $key }}" 2>/dev/null
+    REPLY=$(exec playerctl metadata --format "{{ $key }}" 2>/dev/null)
 }
 
 # Function to check if the player is Spotify
 is_spotify() {
-    player=$(playerctl -l 2>/dev/null | grep spotify)
-    if [ -z "$player" ]; then
+    player=$(exec playerctl -l 2>/dev/null)
+    if [[ $player != *spotify* ]]; then
         echo "Not playing on Spotify"
         exit 1
     fi
@@ -25,7 +27,8 @@ is_spotify() {
 
 # Function to determine the source and return an icon and text
 get_source_info() {
-    trackid=$(get_metadata "mpris:trackid")
+    get_metadata "mpris:trackid"
+    trackid=$REPLY
     if [[ "$trackid" == *"spotify"* ]]; then
         echo -e "Spotify "
     else
@@ -80,7 +83,8 @@ is_spotify
 # Parse the argument
 case "$1" in
 --title)
-    title=$(get_metadata "xesam:title")
+    get_metadata "xesam:title"
+    title=$REPLY
     if [ -z "$title" ]; then
         echo ""
     else
@@ -88,7 +92,8 @@ case "$1" in
     fi
     ;;
 --artist)
-    artist=$(get_metadata "xesam:artist")
+    get_metadata "xesam:artist"
+    artist=$REPLY
     if [ -z "$artist" ]; then
         echo ""
     else
@@ -97,7 +102,8 @@ case "$1" in
     ;;
 --position)
     position=$(get_position)
-    length=$(get_metadata "mpris:length")
+    get_metadata "mpris:length"
+    length=$REPLY
     if [ -z "$position" ] || [ -z "$length" ]; then
         echo ""
     else
@@ -107,7 +113,8 @@ case "$1" in
     fi
     ;;
 --length)
-    length=$(get_metadata "mpris:length")
+    get_metadata "mpris:length"
+    length=$REPLY
     if [ -z "$length" ]; then
         echo ""
     else
@@ -115,7 +122,7 @@ case "$1" in
     fi
     ;;
 --status)
-    status=$(playerctl status 2>/dev/null)
+    status=$(exec playerctl status 2>/dev/null)
     if [[ $status == "Playing" ]]; then
         echo "⏸"
     elif [[ $status == "Paused" ]]; then
