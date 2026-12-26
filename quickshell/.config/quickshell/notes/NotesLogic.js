@@ -60,12 +60,47 @@ function age(mtime, now) {
   return then.getFullYear() === new Date(now).getFullYear() ? day : day + ", " + then.getFullYear()
 }
 
+// What the search in progress has lower-cased, so the next key does not do it
+// again. Lower-casing a note costs as much as scanning it, and the old code did
+// it for every note on every key. A copy is good while its note keeps the same
+// path and the same text, which is checked on every use, so an edit, a file
+// another program rewrote, or a note that moved can never be answered from an
+// old copy. Nothing is kept for a blank search, and a new list keeps copies only
+// for the notes it still holds, so removed and replaced notes are not retained.
+var lowered = null
+
+function lowerCopies(notes) {
+  if (lowered !== null && lowered.notes === notes) return lowered.copies
+  var copies = new Map()
+  if (lowered !== null) notes.forEach(function (note) {
+    var old = lowered.copies.get(note.path)
+    if (old !== undefined) copies.set(note.path, old)
+  })
+  lowered = { notes: notes, copies: copies }
+  return copies
+}
+
+function lowerText(copies, note) {
+  var copy = copies.get(note.path)
+  if (copy !== undefined && copy.text === note.text) {
+    copy.text = note.text
+    return copy.lower
+  }
+  var lower = note.text.toLowerCase()
+  copies.set(note.path, { text: note.text, lower: lower })
+  return lower
+}
+
 // Every word has to appear somewhere in the note, in any order.
 function matching(notes, query) {
   var words = query.toLowerCase().split(/\s+/).filter(function (word) { return word !== "" })
-  if (words.length === 0) return notes
+  if (words.length === 0) {
+    lowered = null
+    return notes
+  }
+  var copies = lowerCopies(notes)
   return notes.filter(function (note) {
-    var text = note.text.toLowerCase()
+    var text = lowerText(copies, note)
     return words.every(function (word) { return text.indexOf(word) !== -1 })
   })
 }

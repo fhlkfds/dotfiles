@@ -31,6 +31,7 @@ printf 'ok: notes static checks\n'
 
 if command -v node >/dev/null 2>&1; then
   node "$repo_root/tests/notes.logic.test.js" "$shell_dir/notes/NotesLogic.js"
+  node "$repo_root/tests/notes.search.test.js" "$shell_dir/notes/NotesLogic.js"
 else
   printf 'skip: node is not installed, notes logic not run\n'
 fi
