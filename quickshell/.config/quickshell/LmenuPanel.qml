@@ -75,16 +75,20 @@ PanelWindow {
       for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length))
         marked.fill(true, at, at + word.length)
     }
+    // Escape each run of marked or unmarked text in one call: this runs for
+    // every visible row on every keystroke.
     let out = ""
-    let open = false
-    for (let i = 0; i < text.length; i++) {
-      if (marked[i] !== open) {
-        out += marked[i] ? "<b><u>" : "</u></b>"
-        open = marked[i]
-      }
-      out += panel.escaped(text[i])
+    let i = 0
+    while (i < text.length) {
+      const on = marked[i]
+      let end = i + 1
+      while (end < text.length && marked[end] === on)
+        end++
+      const piece = panel.escaped(text.slice(i, end))
+      out += on ? "<b><u>" + piece + "</u></b>" : piece
+      i = end
     }
-    return out + (open ? "</u></b>" : "")
+    return out
   }
 
   Connections {

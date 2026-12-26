@@ -53,6 +53,11 @@ Preconditions:
   Expect PASS, with stdout ending in `lmenu quickshell: ok`. The same stdout
   also says `skip: no Wayland display; LmenuPanel.qml was not compiled`.
   Report the panel itself as unverified.
+- **Check the row highlighting.** Run
+  `$V run --label lmenu-highlight-test -- bash tests/lmenu-highlight.test.sh`.
+  Expect PASS, with stdout `ok: lmenu highlighting matches the reference`. It
+  cuts `escaped` and `highlighted` out of `LmenuPanel.qml` and compares the
+  styled-text markup with the original per-character version. It needs `node`.
 
 ## Gotchas
 
