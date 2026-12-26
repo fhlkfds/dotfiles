@@ -92,6 +92,8 @@ Singleton {
     }
     if (screenName === "")
       return
+    // Moving the panel to another screen abandons a search in flight too.
+    root.cancelSearch()
     root.panelScreen = screenName
     root.mode = "local"
     root.query = ""
@@ -233,8 +235,9 @@ Singleton {
   }
 
   function search(pageNumber) {
-    // A cancelled search may still be exiting; the user can search again.
-    if (searchProc.running)
+    // A cancelled search may still be exiting, or a cleanup still deleting the
+    // runtime directory; the user can search again a moment later.
+    if (searchProc.running || cleanupProc.running)
       return
     const text = root.mode === "query" ? root.query.trim() : root.wallhavenQuery
     if (text === "") {

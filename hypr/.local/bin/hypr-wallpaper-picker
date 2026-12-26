@@ -84,11 +84,13 @@ reap_preview() {
 # the user leaves Wallhaven): stop every curl, reap it, remove the search's
 # temp paths, and exit like the signal would, with nothing on stdout.
 cancel_search() {
-    local code="$1"
-    if ((${#search_pids[@]})); then
-        kill -- "${!search_pids[@]}" 2>/dev/null
-        wait 2>/dev/null
-    fi
+    local code="$1" running
+    # The shell's own job table, not search_pids: a signal can land after a
+    # curl has started but before its pid is recorded. These are only this
+    # script's background curls, so nothing unrelated is signalled.
+    running="$(jobs -p)"
+    [[ -z "$running" ]] || kill -- $running 2>/dev/null
+    wait 2>/dev/null
     search_pids=()
     if ((${#search_temp_paths[@]})); then
         rm -rf -- "${search_temp_paths[@]}"
@@ -107,13 +109,19 @@ end_search_cancel() {
     search_temp_paths=()
 }
 
+# The one place a started curl's pid is recorded (a test hook for the gap
+# between starting a curl and recording it).
+track_search_pid() {
+    search_pids[$1]="$2"
+}
+
 # Runs curl as a tracked background job and waits for it, so a signal during
 # the request is handled at once instead of after curl returns.
 tracked_curl() {
     local pid status=0
     curl "$@" &
     pid=$!
-    search_pids[$pid]="api"
+    track_search_pid "$pid" api
     wait "$pid" || status=$?
     unset 'search_pids[$pid]'
     return "$status"
@@ -142,7 +150,7 @@ download_previews() {
         curl -fsSL --proto '=https' --proto-redir '=https' \
             --connect-timeout 5 --max-time 30 --retry 2 \
             -o "$dir/$id.jpg" "$thumbnail" &
-        search_pids[$!]="$id"
+        track_search_pid "$!" "$id"
     done
     while ((${#search_pids[@]})); do
         reap_preview "$dir"

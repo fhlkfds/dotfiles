@@ -383,6 +383,57 @@ for sig in TERM HUP; do
     cancel_picker "$sig" previews 4
 done
 
+# The signal lands in the gap between starting a curl and recording its pid:
+# the hook sends TERM from inside track_search_pid, before the pid is stored.
+# The handler must still stop that curl (it finds it in the job table).
+gap_dir="$test_root/gap"
+gap_pids="$test_root/gap-pids"
+assert_gap_cancelled() { # LABEL STATUS CURLS_STARTED
+    local pid
+    assert_eq 143 "$2"
+    [[ -s "$gap_pids" ]] || fail "$1: no curl was started"
+    while read -r pid; do
+        ! kill -0 "$pid" 2>/dev/null || fail "$1: curl $pid survived the cancel"
+    done < "$gap_pids"
+    # Every curl was a 30 s sleeper, so "dead" means the cancel killed it.
+    assert_eq "$3" "$(wc -l < "$gap_pids")"
+    assert_missing "$gap_dir"
+}
+
+for phase in api previews; do
+    rm -rf "$gap_dir" "$gap_pids" "$test_root/cancel-pids"
+    mkdir -p "$gap_dir" "$test_root/cancel-pids"
+    gap_status=0
+    gap_expected=1
+    [[ "$phase" == api ]] || gap_expected=3
+    (
+        source "$picker"
+        # The file's curl function would shadow the slow stub on PATH.
+        unset -f curl
+        export CANCEL_PHASE="$phase" PATH="$cancel_bin:$PATH"
+        gap_starts=0
+        # Signal on the first API curl, or the third preview curl (two are already recorded).
+        gap_at=1
+        [[ "$phase" == api ]] || gap_at=3
+        track_search_pid() {
+            printf '%s\n' "$1" >> "$gap_pids"
+            gap_starts=$((gap_starts + 1))
+            ((gap_starts != gap_at)) || kill -TERM "$BASHPID"
+            search_pids[$1]="$2"
+        }
+        search_temp_paths=("$gap_dir")
+        begin_search_cancel
+        if [[ "$phase" == api ]]; then
+            tracked_curl -o "$gap_dir/response" https://wallhaven.cc/api/v1/search
+        else
+            download_previews "$gap_dir" "p0"$'\t'"https://x/p0" "p1"$'\t'"https://x/p1" \
+                "p2"$'\t'"https://x/p2" "p3"$'\t'"https://x/p3"
+        fi
+        exit 0
+    ) > /dev/null 2>&1 || gap_status=$?
+    assert_gap_cancelled "gap during $phase" "$gap_status" "$gap_expected"
+done
+
 # Recovery: the next search after a cancel returns full, fresh results.
 CANCEL_PHASE=none PATH="$cancel_bin:$PATH" HYPR_WALLPAPER_DIR="$wallpaper_dir" \
     HYPR_WALLPAPER_RUNTIME_DIR="$cancel_runtime" "$picker" search sky 1 \
