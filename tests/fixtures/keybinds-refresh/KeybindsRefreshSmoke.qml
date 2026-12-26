@@ -4,8 +4,16 @@ import Quickshell.Io
 // Collector refresh behaviour of the real KeybindsState.qml, with the two
 // Processes replaced by fakes whose completions the test orders itself.
 // tests/keybinds-refresh.test.sh copies this next to KeybindsState.qml.
+//
+// The verdict is the exit status, not the log: Qt can run with its console
+// output muted and still exit 0. Success is exit status 42, and only after
+// exactly `expectedChecks` assertions passed with none failing; 1 means a
+// failed assertion and 2 means the wrong number of assertions ran.
 QtObject {
   id: smoke
+  readonly property int expectedChecks: 49
+  readonly property int successStatus: 42
+  property int passed: 0
   property int failures: 0
   property int rowsEvents: 0
   property int filteredEvents: 0
@@ -18,6 +26,7 @@ QtObject {
 
   function check(name, condition) {
     if (condition) {
+      smoke.passed += 1
       console.log("ok   " + name)
     } else {
       console.log("FAIL " + name)
@@ -231,9 +240,11 @@ QtObject {
     // --- nothing was left running -----------------------------------------
     smoke.check("no process was left pending", FakeIo.pending.length === 0)
 
-    console.log(smoke.failures === 0
+    const complete = smoke.passed === smoke.expectedChecks
+    console.log(smoke.failures === 0 && complete
       ? "ok: KeybindsState collector refresh"
-      : "FAIL: " + smoke.failures + " assertion(s) failed")
-    Qt.quit()
+      : "FAIL: " + smoke.failures + " assertion(s) failed, "
+        + smoke.passed + " of " + smoke.expectedChecks + " passed")
+    Qt.exit(smoke.failures > 0 ? 1 : (complete ? smoke.successStatus : 2))
   }
 }

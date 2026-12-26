@@ -46,6 +46,13 @@ mkdir -p "$work/modules"
 cp -R "$fixtures/qml-fake-quickshell/Quickshell" "$work/modules/"
 
 log="$work/smoke.log"
+# The smoke exits with this status only after every expected assertion passed
+# and none failed. Judge by status, never by log text: Qt can exit 0 with its
+# console output muted (QT_LOGGING_RULES), so silence and success look alike.
+success_status=42
+smoke_file="$fixtures/keybinds-refresh/KeybindsRefreshSmoke.qml"
+expected=$(sed -n 's/.*expectedChecks: \([0-9][0-9]*\)$/\1/p' "$smoke_file")
+[[ -n $expected ]] || fail "no expectedChecks in $smoke_file"
 status=0
 (
   cd "$work"
@@ -54,16 +61,17 @@ status=0
   timeout 30 "$qml_bin" --apptype core KeybindsRefreshSmoke.qml
 ) >"$log" 2>&1 || status=$?
 
-# A crash, a timeout (124) or a bad exit after the success line is still a failure.
-if ((status != 0)); then
+if ((status != success_status)); then
   cat "$log" >&2
-  fail "qml exited with status $status"
+  fail "qml exited with status $status, not $success_status after all $expected checks"
 fi
-grep -q '^FAIL' "$log" && { cat "$log" >&2; fail 'refresh smoke reported failures'; }
-grep -q 'ok: KeybindsState collector refresh' "$log" \
-  || { cat "$log" >&2; fail 'refresh smoke did not finish'; }
+# Diagnostics, when Qt printed any.
+if grep -q '^FAIL' "$log"; then
+  cat "$log" >&2
+  fail 'refresh smoke reported failures'
+fi
 if grep -Ei 'error|warning|unavailable' "$log" | grep -v '^ok ' >/dev/null; then
   cat "$log" >&2
   fail 'refresh smoke logged a QML error'
 fi
-printf 'ok: KeybindsState skips unchanged collector output (%s checks)\n' "$(grep -c '^ok  ' "$log")"
+printf 'ok: KeybindsState skips unchanged collector output (%s checks)\n' "$expected"
