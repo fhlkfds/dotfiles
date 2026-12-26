@@ -201,7 +201,7 @@ import "notifications" as N
 QtObject {
   id: app
   property var shortcuts: N.NotificationShortcuts { id: group }
-  function check(label, ok) { console.log((ok ? "ok   " : "FAIL ") + label) }
+  function check(label, ok) { console.log((ok ? "NS-CHECK ok   " : "NS-CHECK FAIL ") + label) }
   Component.onCompleted: {
     const byName = {}
     for (let i = 0; i < group.data.length; i++) byName[group.data[i].name] = group.data[i]
@@ -239,7 +239,13 @@ QML_IMPORT_PATH="$stub${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" QT_QPA_PLATFORM=off
   fail 'qml could not run the shortcut driver'
 }
 cat "$log"
-if grep -Fq 'FAIL' "$log"; then fail 'a shortcut did not dispatch to the service'; fi
-[[ $(grep -c '^ok   ' "$log") -eq 18 ]] || fail "expected 18 passing checks, got $(grep -c '^ok   ' "$log")"
+# Qt may prefix console.log lines ("qml: ", a timestamp, a type), so match the
+# token anywhere on the line. Any failing check or QML error fails the test.
+if grep -Fq 'NS-CHECK FAIL' "$log"; then fail 'a shortcut did not dispatch to the service'; fi
+if grep -Eq 'TypeError|ReferenceError|SyntaxError|is not a function|Unable to assign|is not installed' "$log"; then
+  fail 'qml reported an error while running the shortcut driver'
+fi
+passed=$(grep -Fc 'NS-CHECK ok' "$log" || true)
+[[ $passed -eq 18 ]] || fail "expected 18 passing checks, got $passed"
 ((static_failed == 0)) || fail 'wiring cross-check failed'
 printf 'ok: notification shortcuts dispatch to the service under Qt\n'
