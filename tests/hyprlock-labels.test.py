@@ -344,6 +344,22 @@ def main() -> int:
             new, old = both(fx, index, commands[index], **{enable: "1", "CURL_MODE": "offline"})
             check(f"{name} label rejects a corrupt cache", new.stdout == old.stdout == default.encode(), f"{new.stdout!r} {old.stdout!r}")
 
+        # -- The two known differences from the old wrappers: neither changes what a real lock screen shows.
+        # 1. Text that is exactly an echo option: the old wrapper swallowed it, the direct command shows it.
+        shutil.rmtree(fx.home / ".cache", ignore_errors=True)
+        new = fx.run(commands[WEATHER], HYPRLOCK_ENABLE_WEATHER="1", CURL_WEATHER="-n")
+        check("weather text that looks like an echo option is shown as text", new.stdout == b"-n\n", f"{new.stdout!r}")
+        # 2. A script that cannot run: the old wrapper printed a blank line with status 0, the direct command prints
+        #    nothing with status 126/127. Hyprlock trims the text and ignores the status, so the label looks the same.
+        script_path = fx.home / ".config/hyprlock/scripts/battery.sh"
+        moved = script_path.with_name("battery.sh.off")
+        script_path.rename(moved)
+        try:
+            new, old = both(fx, BATTERY, commands[BATTERY])
+        finally:
+            moved.rename(script_path)
+        check("a missing script leaves the same blank label once trimmed", new.stdout.strip() == old.stdout.strip() == b"" and new.returncode in (126, 127), f"{new.stdout!r} {new.returncode} {old.stdout!r}")
+
         # -- Music: no player, playing, paused, odd names, odd titles.
         MUSIC = (SOURCE, TITLE, ARTIST, STATUS)
         fx.reset_log()
