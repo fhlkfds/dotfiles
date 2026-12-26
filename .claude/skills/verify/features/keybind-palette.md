@@ -58,8 +58,9 @@ Preconditions:
 - `--dry-run` on the collector means "don't write the cache". It doesn't
   mean "don't call Hyprland". Without `--binds-json` it runs `hyprctl binds -j`
   and, for the keymap, `hyprctl devices -j`.
-- CI waives the `No PanelWindow backend loaded` failure for this test only
-  (`.github/workflows/ci.yml:133`). Locally, `tests/run-all` doesn't.
+- `tests/run-all` waives the `No PanelWindow backend loaded` failure for this
+  test only, and only when `QT_QPA_PLATFORM=offscreen` (CI sets it). Locally
+  it doesn't unless you set that variable.
 - `qmllint` isn't installed on this machine, so the test prints
   `skip: qmllint is not installed`. The palette QML isn't linted.
 - A new keybinding description must match a rule in the ranking list, or it

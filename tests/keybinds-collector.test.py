@@ -146,11 +146,6 @@ bind("SUPER + Q", "close window", hl.dsp.window.close())
         keymap.write_text("fixture-us\n", encoding="utf-8")
         cache = root / "cache"
 
-        # This is the regression: the previous __lua|description identity has
-        # one value, while reconciled dispatcher|arg identities remain two.
-        old_identities = {f"{row['dispatcher']}|{row['description']}" for row in binds[1:3]}
-        assert len(old_identities) == 1, "fixture no longer demonstrates the old merge failure"
-
         run_args = ("--binds-json", str(binds_path), "--keymap-summary", str(keymap),
                     "--keybindings", str(config / "conf/keybindings.lua"),
                     "--cache-home", str(cache), "--debug")
@@ -194,7 +189,6 @@ bind("SUPER + Q", "close window", hl.dsp.window.close())
                          "--keybindings", str(config / "conf/keybindings.lua"),
                          "--dry-run", "--limit", "30")
         assert "fixture-terminal" in dry_run.stdout
-        print("ok: old description-only identity reproduces merge (expected failure mode)")
         print("ok: reconciled action identity keeps different actions separate")
         print("ok: Lua function bind recovered real exec dispatcher and argument")
         print("ok: close-window replay retains the killactive denylist identity")

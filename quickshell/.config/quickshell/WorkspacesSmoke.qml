@@ -40,7 +40,6 @@ FloatingWindow {
 
     window.fakeWorkspaces = [1, 2, 3, 4, 6, 7, 9, 11, 17].map(id => fake(id, 1))
     check("every occupied workspace shows its number: " + badges(), badges() === "1,2,3,4,6,7,9,11,17")
-    check("two-digit ids render in full", badges().indexOf("11") >= 0 && badges().indexOf("17") >= 0)
     check("focused cell is the accent pill", module.cellRepeater.itemAt(0).color.toString() === Theme.accent.toString())
     check("unfocused cell paints no background", module.cellRepeater.itemAt(1).color.a === 0)
 

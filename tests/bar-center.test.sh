@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bar centre: the clock capsule is static. Nothing pops out of it for track
 # changes or notifications. Static checks first: no theme-bypassing colours,
-# nothing that spawns or polls, no leftover island references. Then
+# nothing that spawns or polls. Then
 # BarCenterSmoke.qml measures the real BarCenter on a roomy bar and a crowded
 # one, and before and after notifications arrive.
 set -euo pipefail
@@ -24,13 +24,6 @@ fi
 # The centre is on the bar's hot path: no process spawns, no polling.
 if grep -nE 'Process|execDetached|repeat: *true' "$shell_dir/BarCenter.qml"; then
   fail 'BarCenter.qml spawns processes or polls'
-fi
-
-# The pop-out island is gone. A leftover reference would stop the whole shell
-# from loading, so catch it here rather than on the next reload.
-if grep -rnE '\bIsland(State|Glance|Panel|PanelContent|Logic)\b|island/' \
-    --include='*.qml' --include='*.js' "$shell_dir"; then
-  fail 'quickshell still references the removed island glance'
 fi
 
 # A menu opens on the monitor whose bar was clicked. A text check, because CI

@@ -16,7 +16,6 @@ fail() {
   exit 1
 }
 
-bash -n "$script"
 [[ -x "$script" ]] || fail "mic-toggle.sh is not executable"
 
 mkdir -p "$test_root/bin"

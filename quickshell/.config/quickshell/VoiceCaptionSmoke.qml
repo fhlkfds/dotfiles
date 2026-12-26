@@ -128,7 +128,17 @@ Scope {
     state = VoiceCaptionLogic.receive(state, line(1, "armed"))
     check("seq restarts after a reconnect", state.phase === "armed")
 
-    console.log("voice caption smoke done: " + smoke.failures + " failures")
-    Qt.exit(smoke.failures === 0 ? 0 : 1)
+    exitTimer.start()
+  }
+
+  // Qt.exit() from onCompleted is ignored before the event loop runs, so the
+  // process used to wait for the 30 s timeout. Exit once the loop has started.
+  Timer {
+    id: exitTimer
+    interval: 50
+    onTriggered: {
+      console.log("voice caption smoke done: " + smoke.failures + " failures")
+      Qt.exit(smoke.failures === 0 ? 0 : 1)
+    }
   }
 }

@@ -656,11 +656,15 @@ recorded in `~/.local/state/dots/last-deployed`.
 ### Automated checks
 
 [Dotfiles CI](.github/workflows/ci.yml) runs on pull requests, pushes to `main`,
-and manual dispatch. The workflow contains the CI commands; no extra test
-helper scripts are needed. In an Arch Linux container it checks source syntax,
+and manual dispatch. In an Arch Linux container it checks source syntax,
 whitespace, changed shell scripts with ShellCheck, and the existing fixture
-tests. Checks requiring a desktop backend or Wayland session are reported as
-skipped; missing required test tools fail CI. Docker Compose fixture checks run
+tests. The fixture tests run through `tests/run-all` with `RUN_ALL_STRICT=1`;
+run `bash tests/run-all` to get the same suite locally. It runs four tests at
+once (set `RUN_ALL_JOBS=1` for serial), starts the slowest first, and gives each
+test its own temporary and runtime directories. Checks that cannot run headless
+(Quickshell UI, Wayland, Docker) or need the AUR-only Hyprvoice daemon or the
+460 MB speech model are reported as skipped; any other skip, and any missing
+required test tool, fails strict runs. Docker Compose fixture checks run
 on the Ubuntu runner, which already provides Docker.
 
 Deployment checks run `dots deploy --all --dry-run` and GNU Stow's simulation
