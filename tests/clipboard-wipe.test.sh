@@ -245,7 +245,8 @@ printf '%s\n99999\n' "$two" | ch "$real_cliphist" delete || fail 'cliphist rejec
 
 # A preview beyond cliphist's 64 KiB line limit must still delete (cliphist
 # 0.6+ configures the width; older builds cap previews and skip this check).
-if ch "$real_cliphist" -h 2>&1 | grep -q preview-width; then
+help_text=$(ch "$real_cliphist" -h 2>&1 || true)
+if grep -q preview-width <<<"$help_text"; then
   reset_db
   printf 'max-items 500\npreview-width 200000\n' >"$real/config/cliphist/config"
   head -c 150000 /dev/zero | tr '\0' 'a' | ch "$real_cliphist" store
