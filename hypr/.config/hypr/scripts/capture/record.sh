@@ -107,7 +107,7 @@ webcam_device() {
   local d
   for d in /dev/video*; do
     [ -e "$d" ] || continue
-    if v4l2-ctl -d "$d" --list-formats 2>/dev/null | grep -q '\[0\]'; then
+    if v4l2-ctl -d "$d" --list-formats 2>/dev/null | grep '\[0\]' >/dev/null; then
       printf '%s' "$d"
       return 0
     fi
@@ -336,7 +336,7 @@ record_start() {
       local pos="${geo%% *}" dim="${geo#* }"
       width=${dim%x*}; height=${dim#*x}
       # Region recording is a newer gsr feature; check before relying on it.
-      if "$RECORDER" --help 2>&1 | grep -q -- '-region'; then
+      if "$RECORDER" --help 2>&1 | grep -- '-region' >/dev/null; then
         gsr_args+=(-w region -region "${dim}+${pos%%,*}+${pos#*,}")
       else
         notify_error "This gpu-screen-recorder has no region support — recording the monitor instead"

@@ -167,7 +167,7 @@ printf '424242\n' > "$pidfile"
 proc_fixture "$$" gpu-screen-recorder
 printf '%s\n' "$$" > "$pidfile"
 [[ $(bash "$capture_dir/record.sh" status) == recording ]] || fail 'recovery: live not recording'
-rm -rf "$CAPTURE_PROC_ROOT/$$"
+rm -rf "${CAPTURE_PROC_ROOT:?}/$$"
 [[ $(bash "$capture_dir/record.sh" status) == idle ]] || fail 'recovery: lost not idle'
 [[ ! -e $pidfile ]] || fail 'recovery: lost pidfile kept'
 proc_fixture "$$" gpu-screen-recorder
