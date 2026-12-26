@@ -45,7 +45,7 @@ Preconditions:
 - **Check the refresh path headless.** Quickshell is not needed: the test runs
   the real `KeybindsState.qml` under Qt's `qml` with stand-in `Quickshell`
   modules. Run `$V run --label keybinds-refresh -- bash tests/keybinds-refresh.test.sh`.
-  Expect `ok: KeybindsState skips unchanged collector output (46 checks)`.
+  Expect `ok: KeybindsState skips unchanged collector output (49 checks)`.
   `skip: qml is not installed` means `palette-refresh` is unverified.
   `KEYBINDS_STATE_QML=<file>` points it at another copy, for an A/B.
 - **Show that the collector's dry-run still asks Hyprland.** Run

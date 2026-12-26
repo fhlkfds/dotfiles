@@ -102,6 +102,19 @@ QtObject {
     smoke.check("the selected row is still the same row",
                 KeybindsState.selected.description === "quick notes")
 
+    // Same length, different bytes: only the content decides.
+    const sameLength = smoke.collectorText().replace('"kitty"', '"kitti"')
+    smoke.check("the same-length fixture really differs",
+                sameLength.length === smoke.collectorText().length && sameLength !== smoke.collectorText())
+    smoke.open(0, sameLength)
+    smoke.check("same-length output with other bytes rebuilds",
+                KeybindsState.rows.some(r => r.arg === "kitti"))
+    smoke.open(0, smoke.collectorText())
+    smoke.check("and the original bytes rebuild back",
+                KeybindsState.rows.some(r => r.arg === "kitty") && !KeybindsState.rows.some(r => r.arg === "kitti"))
+    KeybindsState.query = ""
+    KeybindsState.selectedIndex = 2
+
     // The clamp a rebuild would apply still applies when the rebuild is skipped.
     KeybindsState.selectedIndex = 135
     smoke.open(0, smoke.collectorText())

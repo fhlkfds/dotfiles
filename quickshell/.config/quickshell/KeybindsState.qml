@@ -147,11 +147,15 @@ Singleton {
   property string query: ""
   property int selectedIndex: 0
   property string lastError: ""
-  // Collector stdout that `rows` was last built from. null whenever rows came
-  // from anywhere else (hyprctl fallback, a direct write), so no string ever
-  // matches it -- the empty string included.
-  property var builtFrom: null
-  onRowsChanged: root.builtFrom = null
+  // Collector stdout that `rows` was last built from; "" whenever rows came from
+  // anywhere else (hyprctl fallback, a direct write). Output is only ever
+  // remembered after it parsed to a list, so "" never matches a real run, and
+  // the check below still refuses to treat empty output as unchanged.
+  // A typed string, not a var: it shares the collector's buffer, where a var
+  // pinned a JS string and made changed opens spike in memory (measured: +15 MB
+  // peak at 100 changes, +390 MB at 5000 binds).
+  property string builtFrom: ""
+  onRowsChanged: root.builtFrom = ""
 
   readonly property var filtered: {
     const q = root.query.trim().toLowerCase()
@@ -192,7 +196,7 @@ Singleton {
           // which is nearly every open. Rebuilding the same rows would still
           // reparse, re-rank and replace the array every consumer rebinds to.
           const text = collectorOut.text
-          if (text === root.builtFrom) {
+          if (text !== "" && text === root.builtFrom) {
             root.clampSelection()
           } else {
             const binds = JSON.parse(text)
