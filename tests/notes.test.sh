@@ -27,10 +27,15 @@ fi
 grep -Fq 'GlobalShortcut { name: "notes"' "$shell_dir/Bar.qml" || fail 'Bar.qml has no notes GlobalShortcut'
 grep -Fq 'shell(mod .. " + Z", "quick notes", "notes")' "$repo_root/hypr/.config/hypr/conf/keybindings.lua" \
   || fail 'keybindings.lua does not bind SUPER+Z to quick notes'
-# A closed panel must not keep searching: close() blanks the query, so the search
-# lets go of its lower-cased copies and late saves and listings cost nothing.
-sed -n '/^  function close() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -Fq 'query = ""' \
-  || fail 'NotesState.close() does not clear the search'
+# A closed panel must not keep searching: a turn after close() hides it, the query
+# is blanked, so the search lets go of its lower-cased copies, late saves and
+# listings cost nothing, and the next open has no list to rebuild. Blanking it
+# inside close() would hold up the key that closes the panel.
+sed -n '/^  function close() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -Fq 'Qt.callLater(blankSearch)' \
+  || fail 'NotesState.close() does not blank the search'
+grep -Fq 'function blankSearch() {' "$shell_dir/NotesState.qml" \
+  && sed -n '/^  function blankSearch() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -Fq 'if (!panelVisible) query = ""' \
+  || fail 'NotesState.blankSearch() does not blank the search of a closed panel'
 printf 'ok: notes static checks\n'
 
 if command -v node >/dev/null 2>&1; then

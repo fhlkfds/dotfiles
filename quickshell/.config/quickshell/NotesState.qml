@@ -71,11 +71,16 @@ Singleton {
 
   function close() {
     leave()
-    // The next open clears the search anyway. Clearing it now, while nobody looks,
-    // lets the search let go of its lower-cased copies, and keeps a late save or
-    // listing from searching the whole list again for a panel that is closed.
-    query = ""
     panelVisible = false
+    Qt.callLater(blankSearch)
+  }
+
+  // The next open clears the search anyway. Doing it here, a turn after the panel
+  // is gone, spares that open the list rebuild and lets the search let go of its
+  // lower-cased copies, so a late save or listing does not bring them back. The
+  // panel is closed already, so the key that closed it is not held up by this.
+  function blankSearch() {
+    if (!panelVisible) query = ""
   }
 
   // ---- the note in the editor ----
