@@ -45,10 +45,10 @@ def neovim() -> dict:
                 f"vim.fn.writefile({{vim.json.encode(maps)}}, {lua_path})"
             )
             try:
-                # -i NONE skips the ShaDa file (history, marks, registers): no read, and no
-                # rewrite of the user's real file on exit. The config runs before ShaDa is
-                # read, so the maps are the same unless the config itself runs :rshada.
-                subprocess.run([binary, "--headless", "-i", "NONE", "+lua " + command, "+qa!"],
+                # ShaDa (history, marks, registers) is read as usual, so maps that depend on it
+                # (a config running :rshada) stay correct. Once the maps are gathered, empty
+                # 'shada' stops Neovim rewriting the user's real file on exit.
+                subprocess.run([binary, "--headless", "+lua " + command, "+set shada=", "+qa!"],
                                check=True, timeout=20, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, text=True)
                 maps = json.loads(output.read_text(encoding="utf-8"))

@@ -53,6 +53,17 @@ def live_neovim_rows(root: Path, env: dict[str, str]) -> set[tuple[str, str]]:
     return {(item["shortcut"], item["description"]) for item in result["rows"]}
 
 
+def plain_neovim_rows(root: Path, env: dict[str, str], shada: Path) -> set[tuple[str, str]]:
+    """Maps from an ordinary headless Neovim reading a copy of shada: what a user's Neovim sees."""
+    copy, out = root / "plain-copy.shada", root / "plain-maps.json"
+    shutil.copyfile(shada, copy) if shada.exists() else copy.unlink(missing_ok=True)
+    lua = ("local m = {} for _, map in ipairs(vim.api.nvim_get_keymap('n')) do m[#m + 1] = {lhs = map.lhs, desc = map.desc} end "
+           f"vim.fn.writefile({{vim.json.encode(m)}}, {json.dumps(str(out))})")
+    subprocess.run(["nvim", "--headless", "-i", str(copy), "+lua " + lua, "+qa!"], check=True, env=env,
+                   capture_output=True, timeout=30)
+    return {(f"Normal  {m['lhs']}", m["desc"]) for m in json.loads(out.read_text()) if m.get("desc")}
+
+
 def test_live_neovim(root: Path) -> None:
     """Real headless Neovim over private synthetic config and state."""
     keep = "vim.keymap.set('n', '<leader>aa', function() end, { desc = 'first map' })\n"
@@ -66,8 +77,8 @@ def test_live_neovim(root: Path) -> None:
     rows = live_neovim_rows(root, env)
     assert ("Normal  \\bb", "second map") in rows and ("Normal  \\aa", "first map") not in rows, rows
 
-    # The probe must not touch the user's ShaDa (history, marks, registers): it neither
-    # reads a large file nor rewrites it on exit, and a damaged file cannot break it.
+    # The probe must not rewrite the user's ShaDa (history, marks, registers) on exit,
+    # and a damaged file cannot break it or leave temp files behind.
     shada = seed_shada(env)
     before = snapshot(shada)
     live_neovim_rows(root, env)
@@ -78,17 +89,33 @@ def test_live_neovim(root: Path) -> None:
     assert ("Normal  \\bb", "second map") in live_neovim_rows(root, env)
     assert snapshot(shada) == damaged
     assert sorted(path.name for path in shada.parent.iterdir()) == ["main.shada"], "probe left ShaDa temp files"
+    shada.unlink()
 
-    # Persisted state cannot change what the config maps: the config runs before ShaDa would be read.
+    # ShaDa is still read, so a config that loads it (:rshada) and maps on a persisted
+    # global gets the same maps as a plain Neovim. The seed is proven first: Neovim run
+    # directly on a copy of the state must see it, and must not without the file.
+    rshada = ("vim.cmd('silent! rshada')\n"
+              "if vim.g.PERSIST_FLAG == 'yes' then vim.keymap.set('n', '<leader>pp', function() end,"
+              " { desc = 'persisted global' }) end\n")
+    (root / "config/nvim/init.lua").write_text(rshada, encoding="utf-8")
+    shada = seed_shada(env)
+    sees = ("Normal  \\pp", "persisted global")
+    assert sees in plain_neovim_rows(root, env, shada), "baseline Neovim does not see the seeded global"
+    assert sees not in plain_neovim_rows(root, env, root / "absent.shada"), "control: seed leaked without the file"
+    before = snapshot(shada)
+    assert sees in live_neovim_rows(root, env)
+    assert snapshot(shada) == before
     shada.unlink()
-    seed_shada(env)
+    assert sees not in live_neovim_rows(root, env)
+
+    # A config that pins its own 'shadafile' is read from there and that file is left alone.
+    pinned = root / "pinned.shada"
+    seed_shada(env).rename(pinned)
     (root / "config/nvim/init.lua").write_text(
-        "vim.keymap.set('n', '<leader>cc', function() end, { desc = 'always' })\n"
-        "if vim.g.PERSIST_FLAG then vim.keymap.set('n', '<leader>dd', function() end, { desc = 'persisted' }) end\n",
-        encoding="utf-8")
-    with_state = live_neovim_rows(root, env)
-    shada.unlink()
-    assert live_neovim_rows(root, env) == with_state
+        f"vim.o.shadafile = {json.dumps(str(pinned))}\n" + rshada, encoding="utf-8")
+    before = snapshot(pinned)
+    assert sees in live_neovim_rows(root, env)
+    assert snapshot(pinned) == before, "probe rewrote the config's own ShaDa file"
 
     # A config that errors partway still yields the maps defined before the error.
     (root / "config/nvim/init.lua").write_text(
@@ -156,7 +183,7 @@ description = "open git status"
         for test in (test_live_neovim, test_neovim_failure_recovery):
             with tempfile.TemporaryDirectory(prefix="application-keybinds-nvim.") as directory:
                 test(Path(directory))
-        print("ok: live Neovim probe is fresh, leaves ShaDa alone and recovers from failure")
+        print("ok: live Neovim probe is fresh, still reads ShaDa, never rewrites it and recovers from failure")
     else:
         print("skip: nvim not installed")
 
