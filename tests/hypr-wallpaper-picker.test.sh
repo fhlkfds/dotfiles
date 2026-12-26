@@ -74,24 +74,31 @@ assert_eq 5 "$(jq '.items | length' "$test_root/cli-index.json")"
 # `index --paths` lists the same files in the same order as `index`, as one
 # compact JSON array of paths. Names the shell would mangle must survive.
 paths_root="$test_root/paths"
-mkdir -p "$paths_root/Sub Dir" "$paths_root/Ünï" "$paths_root/dir.jpg" "$paths_root/elsewhere"
-for name in 'Zebra.PNG' 'apple.jpg' 'Éclair.jpg' '_under.png' 'a b.jpg' 'a-b.jpg' 'a.b.jpg' \
-    'q"uote.jpg' 'back\slash.png' 'tab	here.jpg' $'bell\a.jpg' $'esc\e[0m.png' \
-    $'del\x7f.jpg' $'cr\rname.png' $'ff\fname.jpg' '雪 景色.png' '😀.jpg' '-dash.jpg' \
-    '.hidden.jpg' 'Sub Dir/in sub.jpg' 'Ünï/ü.png' 'notes.txt' 'photo.jpeg' 'pic.jpg.part'; do
-    printf x > "$paths_root/$name"
-done
-printf x > "$paths_root/elsewhere/target.png"
-ln -s elsewhere/target.png "$paths_root/linked-file.png"
-ln -s elsewhere "$paths_root/linked-dir"
-ln -s missing.png "$paths_root/broken.png"
+make_valid_names() {
+    local root=$1
+    mkdir -p "$root/Sub Dir" "$root/Ünï" "$root/dir.jpg" "$root/elsewhere"
+    for name in 'Zebra.PNG' 'apple.jpg' 'Éclair.jpg' '_under.png' 'a b.jpg' 'a-b.jpg' 'a.b.jpg' \
+            'q"uote.jpg' 'back\slash.png' 'tab	here.jpg' $'bell\a.jpg' $'esc\e[0m.png' \
+            $'del\x7f.jpg' $'cr\rname.png' $'ff\fname.jpg' '雪 景色.png' '😀.jpg' '-dash.jpg' \
+            '.hidden.jpg' 'Sub Dir/in sub.jpg' 'Ünï/ü.png' 'notes.txt' 'photo.jpeg' 'pic.jpg.part'; do
+        printf x > "$root/$name"
+    done
+    for c in $(seq 1 31); do
+        printf x > "$root/ctl-$c-$(printf "\\$(printf '%03o' "$c")").jpg"
+    done
+    printf x > "$root/elsewhere/target.png"
+    ln -s elsewhere/target.png "$root/linked-file.png"
+    ln -s elsewhere "$root/linked-dir"
+    ln -s missing.png "$root/broken.png"
+    printf x > "$root/literal-$(printf '\357\277\275').jpg"
+}
+make_valid_names "$paths_root"
 # Names that are not UTF-8 cannot be JSON strings; a real U+FFFD name can.
 invalid_names=0
 for raw in 'bad\377utf8.jpg' 'over\300\200long.png' 'sur\355\240\200rogate.png' 'big\364\220\200\200.png' 'trunc\342\200.jpg'; do
     printf x > "$paths_root/$(printf "$raw")"
     invalid_names=$((invalid_names + 1))
 done
-printf x > "$paths_root/literal-$(printf '\357\277\275').jpg"
 
 # The picker runs as a program here, so notify-send must be a stand-in on PATH
 # and never the real one.
@@ -110,7 +117,7 @@ chmod 000 "$paths_root/locked"
 legacy_items "$paths_root" > "$test_root/legacy.json"
 new_paths "$paths_root" > "$test_root/paths.json"
 paths_count="$(jq 'length' "$test_root/paths.json")"
-((paths_count >= 24)) || fail "expected the weird-name fixture, got $paths_count paths"
+((paths_count >= 55)) || fail "expected the weird-name fixture, got $paths_count paths"
 # Strict output: valid UTF-8, one JSON array, nothing else.
 python3 -I - "$test_root/paths.json" <<'PY' || fail "index --paths is not strict UTF-8 JSON"
 import json, sys
@@ -120,6 +127,25 @@ text = raw.decode("utf-8")  # strict: raises on any invalid byte
 paths = json.loads(text)
 assert isinstance(paths, list) and all(isinstance(p, str) and p for p in paths)
 PY
+# Two code paths: sed when every name is UTF-8, python when one is not. With the
+# bad names taken away the first must give exactly the list the second gave.
+valid_root="$test_root/valid-only"
+make_valid_names "$valid_root"
+new_paths "$valid_root" | sed "s|$valid_root|ROOT|g" > "$test_root/fast.json"
+new_paths "$paths_root" | sed "s|$paths_root|ROOT|g" > "$test_root/slow.json"
+cmp -s "$test_root/fast.json" "$test_root/slow.json" || fail "the fast (sed) and fallback (python) lists differ"
+# Each kind of invalid UTF-8 alone must trip the fallback: the test of a name
+# is whether it can be decoded, so a name past U+10FFFF counts too.
+single=0
+for raw in 'a\377b.jpg' 'a\300\200b.jpg' 'a\355\240\200b.jpg' 'a\364\220\200\200b.jpg' 'a\365\200\200\200b.jpg' \
+    'a\370\210\200\200\200b.jpg' 'a\342\200b.jpg' 'a\200b.jpg'; do
+    single=$((single + 1))
+    mkdir -p "$test_root/single-$single"
+    printf x > "$test_root/single-$single/ok.jpg"
+    printf x > "$test_root/single-$single/$(printf "$raw")"
+    only="$(new_paths "$test_root/single-$single")"
+    assert_eq "[\"$test_root/single-$single/ok.jpg\"]" "$only"
+done
 # The truth: what find lists, in sort -z -f order, as bytes. A path that is not
 # valid UTF-8 is absent; everything else is listed exactly once, with its
 # exact characters (a real U+FFFD name is not confused with a bad byte).
