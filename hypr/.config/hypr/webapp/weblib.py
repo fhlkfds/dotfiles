@@ -14,13 +14,11 @@ untrusted. Nothing from a URL ever reaches a shell.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
 import subprocess
 import unicodedata
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -382,17 +380,41 @@ def find_browser() -> str:
 
 # ── Model ────────────────────────────────────────────────────────────────────
 
-@dataclass
 class WebApp:
-    id: str
-    name: str
-    url: str
-    icon: str
-    desktop_file: str
-    wm_class: str
-    icon_source: str
-    created_at: str
-    version: int = SCHEMA_VERSION
+    """One app's metadata record.
+
+    Written out by hand instead of with @dataclass: dataclasses imports inspect
+    and most of its own dependency tree, which cost more than the rest of a menu
+    click's launch put together. Fields, order, defaults, repr and equality match
+    what the dataclass generated.
+    """
+
+    _FIELDS = ("id", "name", "url", "icon", "desktop_file", "wm_class",
+               "icon_source", "created_at", "version")
+
+    def __init__(self, id: str, name: str, url: str, icon: str, desktop_file: str,
+                 wm_class: str, icon_source: str, created_at: str,
+                 version: int = SCHEMA_VERSION) -> None:
+        self.id = id
+        self.name = name
+        self.url = url
+        self.icon = icon
+        self.desktop_file = desktop_file
+        self.wm_class = wm_class
+        self.icon_source = icon_source
+        self.created_at = created_at
+        self.version = version
+
+    def __repr__(self) -> str:
+        fields = ", ".join(f"{f}={getattr(self, f)!r}" for f in self._FIELDS)
+        return f"{type(self).__name__}({fields})"
+
+    def __eq__(self, other: object) -> bool:
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        return all(getattr(self, f) == getattr(other, f) for f in self._FIELDS)
+
+    __hash__ = None  # mutable and compared by value, like the dataclass
 
     @property
     def host(self) -> str:
@@ -571,6 +593,8 @@ def accent_colour(default: str = "#7aa2f7") -> str:
     """The active desktop theme's accent, so a generated fallback icon matches
     the rest of the desktop. Falls back silently -- an icon is not worth failing
     an install over."""
+    import json  # icon generation only, not launch
+
     path = CONFIG_HOME / "hypr/themes/.active/theme.json"
     try:
         data = json.loads(path.read_text())
