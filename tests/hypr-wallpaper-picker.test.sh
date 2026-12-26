@@ -194,7 +194,8 @@ peak_in_flight() {
 
 assert_no_search_temp() {
     local leftover
-    for leftover in "$runtime_dir"/response.* "$runtime_dir"/output.* "$runtime_dir"/previews.*; do
+    for leftover in "$runtime_dir"/search.* "$runtime_dir"/response.* "$runtime_dir"/output.* \
+        "$runtime_dir"/previews.* "$runtime_dir"/wallhaven.*; do
         [[ ! -e "$leftover" ]] || fail "search left $leftover behind"
     done
 }
@@ -320,10 +321,13 @@ assert_eq "${ids[*]}" "$(jq -r '[.items[].id] | join(" ")' "$test_root/preview-r
 preview_delay=()
 unset HYPR_WALLPAPER_PREVIEW_JOBS
 
-# Cancelling mid-search (WallpaperState stops the process) kills every curl and removes temp files.
+# Cancelling a search (WallpaperState signals the process when the user leaves
+# Wallhaven) at any point: during the API request, during the previews, with
+# TERM or HUP. Every curl dies, no temp path is left, nothing reaches stdout.
+# Then a fresh search must work as if nothing happened.
 cancel_bin="$test_root/cancel-bin"
 cancel_runtime="$test_root/cancel-runtime"
-mkdir -p "$cancel_bin" "$test_root/cancel-pids"
+mkdir -p "$cancel_bin"
 make_previews_json "${ids[@]}"
 cp "$previews_json" "$test_root/cancel.json"
 cat > "$cancel_bin/curl" <<STUB
@@ -332,35 +336,62 @@ out=""
 for ((i = 1; i <= \$#; i++)); do
     [[ "\${!i}" == -o ]] && { j=\$((i + 1)); out="\${!j}"; }
 done
-if [[ "\$*" == *api/v1/search* ]]; then cp "$test_root/cancel.json" "\$out"; exit 0; fi
+if [[ "\$*" == *api/v1/search* ]]; then
+    if [[ "\${CANCEL_PHASE:-}" != api ]]; then cp "$test_root/cancel.json" "\$out"; exit 0; fi
+else
+    [[ "\${CANCEL_PHASE:-}" != none ]] || { printf image > "\$out"; exit 0; }
+fi
 : > "$test_root/cancel-pids/\$\$"
 exec sleep 30
 STUB
 printf '#!/bin/bash\nexit 1\n' > "$cancel_bin/getent"
 printf '#!/bin/bash\nexit 0\n' > "$cancel_bin/notify-send"
 chmod +x "$cancel_bin"/*
-for sig in TERM HUP; do
-    rm -rf "$cancel_runtime" "$test_root/cancel-pids"
-    mkdir -p "$test_root/cancel-pids"
-    PATH="$cancel_bin:$PATH" HYPR_WALLPAPER_DIR="$wallpaper_dir" \
+
+cancel_picker() { # SIGNAL PHASE EXPECTED_CURLS
+    local sig="$1" phase="$2" want="$3" status=0 pidfile leftover
+    rm -rf "$test_root/cancel-pids"
+    mkdir -p "$test_root/cancel-pids" "$cancel_runtime"
+    # A previous good search's previews must survive someone else's cancel.
+    mkdir -p "$cancel_runtime/previews"
+    printf old > "$cancel_runtime/previews/keep.jpg"
+    CANCEL_PHASE="$phase" PATH="$cancel_bin:$PATH" HYPR_WALLPAPER_DIR="$wallpaper_dir" \
         HYPR_WALLPAPER_RUNTIME_DIR="$cancel_runtime" HYPR_WALLPAPER_PREVIEW_JOBS=4 \
-        "$picker" search sky 1 > /dev/null 2>&1 &
+        "$picker" search sky 1 > "$test_root/cancel.out" 2> /dev/null &
     picker_pid=$!
     for _ in {1..100}; do
-        (($(find "$test_root/cancel-pids" -type f | wc -l) >= 4)) && break
+        (($(find "$test_root/cancel-pids" -type f | wc -l) >= want)) && break
         command sleep 0.05
     done
-    assert_eq 4 "$(find "$test_root/cancel-pids" -type f | wc -l)"
+    assert_eq "$want" "$(find "$test_root/cancel-pids" -type f | wc -l)"
     kill "-$sig" "$picker_pid"
-    status=0
     wait "$picker_pid" || status=$?
     case "$sig" in TERM) assert_eq 143 "$status" ;; HUP) assert_eq 129 "$status" ;; esac
+    assert_eq 0 "$(wc -c < "$test_root/cancel.out")"
     for pidfile in "$test_root/cancel-pids"/*; do
-        ! kill -0 "${pidfile##*/}" 2>/dev/null || fail "$sig left curl ${pidfile##*/} running"
+        ! kill -0 "${pidfile##*/}" 2>/dev/null || fail "$sig during $phase left curl ${pidfile##*/} running"
     done
-    for leftover in "$cancel_runtime"/response.* "$cancel_runtime"/output.* "$cancel_runtime"/previews.*; do
-        [[ ! -e "$leftover" ]] || fail "$sig left $leftover behind"
+    for leftover in "$cancel_runtime"/search.* "$cancel_runtime"/response.* "$cancel_runtime"/output.* \
+        "$cancel_runtime"/previews.* "$cancel_runtime"/wallhaven.*; do
+        [[ ! -e "$leftover" ]] || fail "$sig during $phase left $leftover behind"
     done
+    [[ -s "$cancel_runtime/previews/keep.jpg" ]] || fail "$sig during $phase removed the earlier previews"
+}
+
+for sig in TERM HUP; do
+    cancel_picker "$sig" api 1
+    cancel_picker "$sig" previews 4
+done
+
+# Recovery: the next search after a cancel returns full, fresh results.
+CANCEL_PHASE=none PATH="$cancel_bin:$PATH" HYPR_WALLPAPER_DIR="$wallpaper_dir" \
+    HYPR_WALLPAPER_RUNTIME_DIR="$cancel_runtime" "$picker" search sky 1 \
+    > "$test_root/recovered.json" 2> /dev/null || fail "search after a cancel failed"
+assert_eq "${ids[*]}" "$(jq -r '[.items[] | select(.kind == "wallhaven") | .id] | join(" ")' "$test_root/recovered.json")"
+[[ -s "$cancel_runtime/previews/p0.jpg" ]] || fail "recovered search did not cache previews"
+assert_missing "$cancel_runtime/previews/keep.jpg"
+for leftover in "$cancel_runtime"/search.*; do
+    [[ ! -e "$leftover" ]] || fail "recovered search left $leftover behind"
 done
 
 curl_mode=search

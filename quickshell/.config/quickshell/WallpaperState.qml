@@ -18,6 +18,7 @@ Singleton {
   property string activeSlug: ""
   property string lastError: ""
   property bool loading: false
+  property bool searchCancelled: false
   property bool applying: false
   property var localItems: []
   property var resultItems: []
@@ -115,7 +116,18 @@ Singleton {
     root.cleanup()
   }
 
+  // Leaving Wallhaven (Back, close, panel toggle) abandons a search in flight:
+  // stop it, and drop its exit so it cannot swap results in or show an error.
+  function cancelSearch() {
+    if (!searchProc.running)
+      return
+    root.searchCancelled = true
+    root.loading = false
+    searchProc.signal(15) // SIGTERM; the picker stops its curls and cleans up
+  }
+
   function cleanup() {
+    root.cancelSearch()
     if (!cleanupProc.running)
       cleanupProc.running = true
   }
@@ -221,6 +233,9 @@ Singleton {
   }
 
   function search(pageNumber) {
+    // A cancelled search may still be exiting; the user can search again.
+    if (searchProc.running)
+      return
     const text = root.mode === "query" ? root.query.trim() : root.wallhavenQuery
     if (text === "") {
       root.lastError = "Type a Wallhaven query"
@@ -238,6 +253,10 @@ Singleton {
     stdout: StdioCollector { id: searchOut }
     stderr: StdioCollector { id: searchErr }
     onExited: function (code) {
+      if (root.searchCancelled) {
+        root.searchCancelled = false
+        return
+      }
       root.loading = false
       if (code !== 0) {
         root.lastError = searchErr.text.trim() || "Wallhaven search failed"
