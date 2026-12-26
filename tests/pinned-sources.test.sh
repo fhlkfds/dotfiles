@@ -26,7 +26,7 @@ command_substitution_exec_pattern='(([^[:space:]]*/)?(ba|z|da)?sh[[:space:]]+-c|
 process_substitution_exec_pattern='((source|\.)[[:space:]]+|([^[:space:]]*/)?(ba|z|da)?sh[[:space:]]*(<[[:space:]]*)?)<\([[:space:]]*(curl|wget)[^)]*\)'
 direct_exec_pattern="$pipe_exec_pattern|$command_substitution_exec_pattern|$process_substitution_exec_pattern"
 printf '%s\n' 'bash <(curl -fsSL https://example.com/x)' |
-  grep -Eq -- "$direct_exec_pattern" ||
+  grep -E -- "$direct_exec_pattern" >/dev/null ||
   fail 'source scan missed bash process substitution without a stdin redirect'
 if grep -Eq -- "$direct_exec_pattern" "$scan_input"; then
   fail 'documentation still executes curl output directly in a shell'
@@ -34,14 +34,6 @@ else
   grep_status=$?
   ((grep_status == 1)) || fail "documentation source scan failed with grep status $grep_status"
 fi
-
-grep -Eq -- '--git https://github\.com/omacom-io/ttfx --rev "\$TTFX_PIN"' \
-  "$install_ttfx" || fail 'install-ttfx does not pass TTFX_PIN with --rev'
-grep -Eq 'TTFX_PIN=.*REPLACE_WITH_REVIEWED_40_CHARACTER_COMMIT_SHA' \
-  "$install_ttfx" || \
-  fail 'install-ttfx is missing the TTFX_PIN variable'
-grep -Fq '[[ $TTFX_PIN =~ ^[0-9a-fA-F]{40}$ ]]' "$install_ttfx" || \
-  fail 'install-ttfx does not require a full commit SHA'
 
 mkdir -p "$test_root/bin" "$test_root/home" "$test_root/rust-target"
 ln -s "$(command -v bash)" "$test_root/bin/bash"
@@ -72,5 +64,10 @@ env "${fixture_env[@]}" TTFX_PIN=$pin "$install_ttfx" --dry-run \
   >"$test_root/pinned.out"
 grep -Fq -- "--git https://github.com/omacom-io/ttfx --rev $pin ttfx" \
   "$test_root/pinned.out" || fail 'install-ttfx dry-run omitted the pinned revision'
+
+if env "${fixture_env[@]}" TTFX_PIN=0123456789abcdef "$install_ttfx" --dry-run \
+    >"$test_root/short-pin.out" 2>&1; then
+  fail 'install-ttfx accepted a pin that is not a full commit SHA'
+fi
 
 printf 'pinned source checks passed\n'
