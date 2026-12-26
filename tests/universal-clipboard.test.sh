@@ -149,7 +149,8 @@ ok 'a focus change after the query still targets the queried window'
 reset
 for body in '' '{}' 'null' '[]' '[1,2]' '"str"' '5' 'not json' '{"address":' '{"address":""}' \
   '{"address":null,"class":"kitty"}' '{"class":"kitty"}' '{"address":"0x1","class":"ki\u0000tty","initialClass":"kitty"}' \
-  '{"address":"0x1","class":"kitty"}{"address":"0x2"}'; do
+  '{"address":"0x1","class":"kitty"}{"address":"0x2"}' '{"address":"0x1","class":"kitty","initialClass":"kitty"} trailing garbage' \
+  '{"address":"0x1","class":"kitty","initialClass":"kitty"}'$'\n''{"address":'; do
   printf '%s' "$body" >"$fx/activewindow.json"
   for action in copy cut paste info; do
     run "$action"
@@ -233,6 +234,20 @@ JQ_FAKE='0x1\0\0\0false\0' run copy
 expect_calls 'four fields with empty classes still follow the GUI rule' "$query"$'\n'"$(chord CTRL c 0x1)"
 JQ_FAKE='0x1\0kitty\0\0' JQ_FAKE_RC=5 run copy
 expect_calls 'a failing jq that still printed two fields sends nothing' "$query"
+# A failing jq sends nothing even when it printed exactly four fields, with or without a final NUL.
+for rc_ in 1 5 137; do
+  for fake in '0x1\0ki\0tty\0kitty' '0x1\0ki\0tty\0kitty\0' '0x1\0kitty\0kitty\0false\0' '0x1\0\0\0'; do
+    for action in copy paste info; do
+      JQ_FAKE=$fake JQ_FAKE_RC=$rc_ run "$action"
+      [[ $rc == 0 && -z $out ]] || fail "failing jq (rc $rc_) '$fake' $action: rc=$rc out=$out"
+      expect_calls "failing jq (rc $rc_) '$fake' $action" "$query"
+    done
+  done
+done
+JQ_FAKE='0x1\0kitty\0kitty\0false\0' run copy
+expect_calls 'the same four fields from a jq that succeeded are used' "$query"$'\n'"$(chord 'CTRL SHIFT' c 0x1)"
+JQ_FAKE='0x1\0ki\0tty\0kitty\0' run copy
+expect_calls 'four fields from a successful jq follow the classification rule' "$query"$'\n'"$(chord CTRL c 0x1)"
 ok 'a jq that prints too few or too many fields sends nothing'
 
 # 13. A NUL byte anywhere in a value (real jq) adds a field, so nothing is sent; empty last field is kept.

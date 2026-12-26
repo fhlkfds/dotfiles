@@ -44,12 +44,14 @@ fi
 
 # One jq for every field: a spawn costs ~4 ms and this ran three times. Each value
 # is followed by an explicit NUL (`jq -j` works on every jq, unlike the 1.7-only
-# --raw-output0), so empty ones, spaces, tabs and newlines survive. Exactly four
-# fields must arrive: a NUL byte inside a string adds a field and a jq that stops
-# early drops some, and either must not leave a terminal looking like an app
-# with an empty class.
+# --raw-output0), so empty ones, spaces, tabs and newlines survive. A press needs a
+# jq that exited 0 AND exactly four fields: a NUL byte inside a string adds a field
+# (and four fields can still be the wrong four), and a jq that fails may have
+# printed anything, so neither may leave a terminal looking like an app with an
+# empty class. `wait $!` is the status of the process substitution (bash 4.4+).
 mapfile -d '' -t fields < <(jq -j \
   '((.address // ""), (.class // ""), (.initialClass // ""), (.xwayland // false)) | ., "\u0000"' <<<"$win")
+wait $! || exit 0
 ((${#fields[@]} == 4)) || exit 0
 addr=${fields[0]} class=${fields[1]} initial=${fields[2]} xwayland=${fields[3]}
 
