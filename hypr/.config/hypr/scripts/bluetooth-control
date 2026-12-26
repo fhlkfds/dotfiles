@@ -49,19 +49,49 @@ require_mac() {
 # and busctl probes and jq (one to build the JSON, three when the LibrePods
 # fallback also reads the tray tooltip). A cold run that writes the icon cache
 # adds mkdir and mv.
+#
+# The builtins must read text exactly as the grep and sed they replaced did:
+#  * Text is split with mapfile. `read` does not see the newline after a
+#    multibyte character cut short (BlueZ truncates names at 248 bytes), so it
+#    would join that line to the next one and lose it.
+#  * grep skips a line that has an encoding error in the current locale, and
+#    sed's `.` never matches one. valid_line is true for the lines they accept.
+#  * The field regexes are the sed expressions, character for character.
 
 readonly device_line_re='^Device (([[:xdigit:]]{2}:){5}[[:xdigit:]]{2})( |$)'
+readonly icon_re='^[[:space:]]*Icon:[[:space:]]*(.*[^[:space:]])[[:space:]]*$'
+readonly trusted_re='^[[:space:]]*Trusted:[[:space:]]*(.*[^[:space:]])[[:space:]]*$'
+readonly battery_re='^[[:space:]]*Battery Percentage:[[:space:]]*0x([[:xdigit:]]+).*$'
+readonly upower_percentage_re='^[[:space:]]*percentage:[[:space:]]*([[:digit:]]{1,3})(\.[[:digit:]]+)?%.*$'
 
+# A UTF-8 locale reads e-acute (C3 A9) as one character, the C locale as two.
+utf8_locale=false
+[[ $'\xc3\xa9' =~ ^.$ ]] && utf8_locale=true
+
+# True when LINE has no encoding error in the current locale (always true in
+# the C locale). glibc's regex accepts UTF-8 encoded surrogates (ED A0..BF xx),
+# grep does not, so those are rejected here too, in a UTF-8 locale only.
+valid_line() {
+  [[ "$1" =~ ^.*$ ]] || return 1
+  [[ "$utf8_locale" == true && "$1" == *$'\xed'* ]] || return 0
+  local LC_ALL=C
+  [[ "$1" != *$'\xed'[$'\xa0'-$'\xbf']* ]]
+}
+
+# Keep only real device lines, as grep did. device_lines OUTVAR LISTING
+#
 # `bluetoothctl devices FILTER` prints usage text instead of failing on the
-# filters an older BlueZ does not know, so every listing is reduced to real
-# device lines before it is read. device_lines OUTVAR LISTING
+# filters an older BlueZ does not know, hence the filter.
 device_lines() {
   local -n _device_lines_out="$1"
+  local -a _device_lines_rows
   local line
   _device_lines_out=""
-  while IFS= read -r line; do
-    [[ "$line" =~ $device_line_re ]] && _device_lines_out+="$line"$'\n'
-  done <<< "$2"
+  mapfile -t _device_lines_rows <<< "$2"
+  for line in "${_device_lines_rows[@]}"; do
+    [[ "$line" =~ $device_line_re ]] && valid_line "$line" \
+      && _device_lines_out+="$line"$'\n'
+  done
   return 0
 }
 
@@ -69,18 +99,15 @@ device_lines() {
 # index_devices SETVAR LISTING
 index_devices() {
   local -n _index_devices_set="$1"
-  local line
-  while IFS= read -r line; do
-    [[ "$line" =~ $device_line_re ]] && _index_devices_set["${BASH_REMATCH[1]}"]=1
-  done <<< "$2"
+  local -a _index_devices_rows
+  local line address
+  mapfile -t _index_devices_rows <<< "$2"
+  for line in "${_index_devices_rows[@]}"; do
+    [[ "$line" =~ $device_line_re ]] || continue
+    address="${BASH_REMATCH[1]}"
+    valid_line "$line" && _index_devices_set["$address"]=1
+  done
   return 0
-}
-
-# Set `trimmed` to VALUE without surrounding whitespace.
-trim() {
-  trimmed="$1"
-  trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
-  trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
 }
 
 # Read the three fields status needs from one `bluetoothctl info` dump in a
@@ -91,35 +118,36 @@ info_trusted=""
 info_battery_hex=""
 
 parse_info() {
+  local -a info_lines
   local line
   info_icon=""
   info_trusted=""
   info_battery_hex=""
-  while IFS= read -r line; do
-    trim "$line"
-    case "$trimmed" in
-      Icon:*)
-        if [[ -z "$info_icon" ]]; then
-          trim "${trimmed#Icon:}"
-          info_icon="$trimmed"
-        fi
-        ;;
-      Trusted:*)
-        if [[ -z "$info_trusted" ]]; then
-          trim "${trimmed#Trusted:}"
-          info_trusted="$trimmed"
-        fi
-        ;;
-      "Battery Percentage:"*)
-        if [[ -z "$info_battery_hex" &&
-              "$trimmed" =~ ^Battery\ Percentage:[[:space:]]*0x([[:xdigit:]]+) ]]; then
-          info_battery_hex="${BASH_REMATCH[1]}"
-        fi
-        ;;
-    esac
-  done <<< "$1"
+  mapfile -t info_lines <<< "$1"
+  for line in "${info_lines[@]}"; do
+    if [[ -z "$info_icon" && "$line" == *Icon:* && "$line" =~ $icon_re ]]; then
+      info_icon="${BASH_REMATCH[1]}"
+    elif [[ -z "$info_trusted" && "$line" == *Trusted:* && "$line" =~ $trusted_re ]]; then
+      info_trusted="${BASH_REMATCH[1]}"
+    elif [[ -z "$info_battery_hex" && "$line" == *Percentage:* && "$line" =~ $battery_re ]]; then
+      info_battery_hex="${BASH_REMATCH[1]}"
+    fi
+  done
   return 0
 }
+
+# True when LINE reads `NAME: yes` (REGEX is that pattern). The regex needs a
+# string that is valid in the current locale, but grep only looked at the start
+# of the line, so a line with trailing garbage is retried byte-wise.
+flag_line() {
+  [[ "$1" =~ $2 ]] && return 0
+  valid_line "$1" && return 1
+  local LC_ALL=C
+  [[ "$1" =~ $2 ]]
+}
+
+readonly powered_re='^[[:space:]]*Powered:[[:space:]]+yes'
+readonly discovering_re='^[[:space:]]*Discovering:[[:space:]]+yes'
 
 # --- device-class cache -------------------------------------------------------
 #
@@ -185,6 +213,7 @@ load_upower_devices() {
 
 battery_from_upower() {
   local address="$1" needle device details searchable percentage line
+  local -a detail_lines
   load_upower_devices
   [[ -n "$upower_devices" ]] || return 1
 
@@ -199,12 +228,13 @@ battery_from_upower() {
     [[ "$searchable" == *"$needle"* ]] || continue
 
     percentage=""
-    while IFS= read -r line; do
-      if [[ "$line" =~ ^[[:space:]]*percentage:[[:space:]]*([0-9]{1,3})(\.[0-9]+)?%.*$ ]]; then
+    mapfile -t detail_lines <<< "$details"
+    for line in "${detail_lines[@]}"; do
+      if [[ "$line" =~ $upower_percentage_re ]]; then
         percentage="${BASH_REMATCH[1]}"
         break
       fi
-    done <<< "$details"
+    done
     [[ "$percentage" =~ ^[0-9]{1,3}$ ]] || continue
     (( percentage >= 0 && percentage <= 100 )) || continue
     printf -v battery_value '%d' "$percentage"
@@ -265,13 +295,15 @@ status_json() {
   }
 
   local controller error line powered=false scanning=false
+  local -a controller_lines
   if ! controller=$(LC_ALL=C NO_COLOR=1 bluetoothctl show 2>&1); then
     error=""
-    while IFS= read -r line; do
-      [[ "$line" == *[![:space:]]* ]] || continue
+    mapfile -t controller_lines <<< "$controller"
+    for line in "${controller_lines[@]}"; do
+      [[ "$line" =~ [^[:space:]] ]] || continue
       error=${line#"${line%%[![:space:]]*}"}
       break
-    done <<< "$controller"
+    done
     jq -cn --arg error "${error:-Bluetooth controller unavailable}" \
       '{available:false,powered:false,scanning:false,devices:[],error:$error}'
     return 0
@@ -284,10 +316,11 @@ status_json() {
 
   # Each flag is matched within one line, as the grep it replaces did: a bare
   # `Powered:` followed by `yes` on the next line is not powered.
-  while IFS= read -r line; do
-    [[ "$line" =~ ^[[:space:]]*Powered:[[:space:]]+yes ]] && powered=true
-    [[ "$line" =~ ^[[:space:]]*Discovering:[[:space:]]+yes ]] && scanning=true
-  done <<< "$controller"
+  mapfile -t controller_lines <<< "$controller"
+  for line in "${controller_lines[@]}"; do
+    flag_line "$line" "$powered_re" && powered=true
+    flag_line "$line" "$discovering_re" && scanning=true
+  done
 
   local listing devices_raw
   declare -A paired_set=() connected_set=() trusted_set=()

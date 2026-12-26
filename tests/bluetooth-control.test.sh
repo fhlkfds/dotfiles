@@ -230,7 +230,7 @@ case "$*" in
       'Device aa:bb:cc:dd:ee:01 First Case' \
       'Device AA:BB:CC:DD:EE:01 Second Case' \
       'Device 11:22:33:44:55:07'
-    # A name with invalid UTF-8 must not hide the device (grep once dropped it).
+    # Invalid UTF-8: grep skips this line in a UTF-8 locale and keeps it in C.
     printf 'Device 11:22:33:44:55:08 Bad\377name\n'
     ;;
   'devices Paired'|'devices Trusted'|'devices Connected')
@@ -257,10 +257,19 @@ esac
 exit 0
 SH
 chmod +x "$edge_bin/bluetoothctl"
-edge=$(XDG_CACHE_HOME="$test_root/edge/cache" PATH="$edge_bin:$PATH" "$backend" status)
-jq -e '
-  .scanning and (.devices | length == 9) and
-  ([.devices[].address] | unique | length == 9) and
+# The locale decides what is "text": grep drops a device line that has an
+# encoding error in a UTF-8 locale and keeps every byte in the C locale, and the
+# status output must follow it exactly. UTF-8 cases need such a locale installed.
+utf8_locale=$(locale -a 2>/dev/null | grep -iE '^(en_US|C)\.utf-?8$' | head -n 1 || true)
+if [[ -z "$utf8_locale" ]]; then
+  printf 'skip: no UTF-8 locale installed, UTF-8 parity checks not run\n'
+fi
+
+edge_status() {
+  LC_ALL="$1" XDG_CACHE_HOME="$test_root/edge/cache-$1" PATH="$edge_bin:$PATH" "$backend" status
+}
+edge_common='
+  .scanning and
   (.devices[0] | .icon == "audio-card" and .battery == 50 and (.trusted | not)) and
   (.devices[1] | .icon == "late-icon" and .battery == 31) and
   (.devices[2] | .icon == "out-of-range" and .battery == null) and
@@ -268,9 +277,59 @@ jq -e '
   (.devices[4] | .icon == "" and .battery == null) and
   (.devices[5] | .icon == "" and .battery == null and .connected) and
   (.devices[6] | .address == "AA:BB:CC:DD:EE:01" and .name == "First Case") and
-  (.devices[7] | .address == "11:22:33:44:55:07" and .name == "11:22:33:44:55:07") and
+  (.devices[7] | .address == "11:22:33:44:55:07" and .name == "11:22:33:44:55:07")'
+
+edge=$(edge_status C)
+jq -e "$edge_common"' and (.devices | length == 9) and
+  ([.devices[].address] | unique | length == 9) and
   (.devices[8] | .address == "11:22:33:44:55:08" and (.name | startswith("Bad")))
-' <<< "$edge" >/dev/null || { printf '%s\n' "$edge" >&2; fail 'malformed fields were not handled as before'; }
+' <<< "$edge" >/dev/null || { printf '%s\n' "$edge" >&2; fail 'malformed fields were not handled as before (C locale)'; }
+
+if [[ -n "$utf8_locale" ]]; then
+  edge=$(edge_status "$utf8_locale" 2>/dev/null)
+  jq -e "$edge_common"' and (.devices | length == 8) and
+    ([.devices[].address] | unique | length == 8)
+  ' <<< "$edge" >/dev/null || { printf '%s\n' "$edge" >&2; fail 'a device name with invalid UTF-8 was not skipped as grep did'; }
+fi
+
+# --- text cut inside a character ---------------------------------------------
+
+# BlueZ truncates names at 248 bytes, so a line can end inside a multibyte
+# character. `read` does not see the newline after such a character and would
+# join the line to the next one; the next device, and the Icon and Battery lines
+# that follow a cut `Name:` line, must still be read.
+cut_bin="$test_root/cut/bin"
+mkdir -p "$cut_bin"
+cat > "$cut_bin/bluetoothctl" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  show) printf 'Controller AA:BB:CC:DD:EE:FF (public)\n\tAlias: caf\351\n\tPowered: yes\xff\n\tDiscovering: yes\342\202\n' ;;
+  devices|'devices Paired'|'devices Trusted'|'devices Connected')
+    # 55:04 holds a UTF-8 encoded surrogate: invalid for grep in a UTF-8 locale only.
+    printf 'Device 11:22:33:44:55:01 Cut\342\202\nDevice 11:22:33:44:55:02 Next\nDevice 11:22:33:44:55:03 Last\303\nDevice 11:22:33:44:55:04 Sur\355\240\200\n' ;;
+  'info 11:22:33:44:55:02')
+    printf '\tName: Next\342\202\n\tIcon: audio-headset\n\tTrusted: yes\n\tBattery Percentage: 0x4d (77)\n' ;;
+  'info '*) printf '\tName: other\n\tIcon: phone\n' ;;
+esac
+exit 0
+SH
+chmod +x "$cut_bin/bluetoothctl"
+cut_status() {
+  LC_ALL="$1" XDG_CACHE_HOME="$test_root/cut/cache-$1" PATH="$cut_bin:$PATH" "$backend" status
+}
+cut=$(cut_status C)
+jq -e '
+  .powered and .scanning and (.devices | length == 4) and
+  (.devices[1] | .name == "Next" and .icon == "audio-headset" and .battery == 77 and .trusted)
+' <<< "$cut" >/dev/null || { printf '%s\n' "$cut" >&2; fail 'a cut name or flag line broke status (C locale)'; }
+if [[ -n "$utf8_locale" ]]; then
+  cut=$(cut_status "$utf8_locale" 2>/dev/null)
+  jq -e '
+    .powered and .scanning and (.devices | length == 1) and
+    (.devices[0] | .address == "11:22:33:44:55:02" and .name == "Next" and
+      .icon == "audio-headset" and .battery == 77 and .trusted and .paired)
+  ' <<< "$cut" >/dev/null || { printf '%s\n' "$cut" >&2; fail 'a name cut inside a character swallowed the next line'; }
+fi
 
 # --- upower enumeration -------------------------------------------------------
 
