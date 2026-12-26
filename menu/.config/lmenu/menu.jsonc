@@ -325,14 +325,14 @@
     "id": "trigger.toggle.stay-awake",
     "icon": "󰅶",
     "label": "Stay awake",
-    "checked": "~/.config/hypr/scripts/toggles-menu.sh status | jq -e '.\"stay-awake\" == \"on\"' >/dev/null",
+    "checked": "~/.config/hypr/scripts/toggles-menu.sh check stay-awake on",
     "action": "~/.config/hypr/scripts/toggles-menu.sh stay-awake"
   },
   {
     "id": "trigger.toggle.notifications",
     "icon": "󰂛",
     "label": "Do not disturb",
-    "checked": "~/.config/hypr/scripts/toggles-menu.sh status | jq -e '.dnd == \"on\"' >/dev/null",
+    "checked": "~/.config/hypr/scripts/toggles-menu.sh check dnd on",
     "action": "~/.config/hypr/scripts/toggles-menu.sh dnd"
   },
   {
@@ -346,7 +346,7 @@
     "id": "trigger.toggle.nightlight",
     "icon": "󰖔",
     "label": "Night light",
-    "checked": "~/.config/hypr/scripts/toggles-menu.sh status | jq -e '.nightlight == \"on\"' >/dev/null",
+    "checked": "~/.config/hypr/scripts/toggles-menu.sh check nightlight on",
     "action": "~/.config/hypr/scripts/toggles-menu.sh nightlight"
   },
   {
@@ -360,7 +360,7 @@
     "id": "trigger.toggle.bar",
     "icon": "󰍜",
     "label": "Menu bar",
-    "checked": "~/.config/hypr/scripts/toggles-menu.sh status | jq -e '.bar == \"on\"' >/dev/null",
+    "checked": "~/.config/hypr/scripts/toggles-menu.sh check bar on",
     "action": "~/.config/hypr/scripts/toggles-menu.sh bar"
   },
   {
@@ -368,7 +368,7 @@
     "icon": "󰟸",
     "label": "Touchpad",
     "when": "hyprctl devices -j | jq -e '.touchpads | length > 0' >/dev/null",
-    "checked": "~/.config/hypr/scripts/toggles-menu.sh status | jq -e '.touchpad == \"on\"' >/dev/null",
+    "checked": "~/.config/hypr/scripts/toggles-menu.sh check touchpad on",
     "action": "~/.config/hypr/scripts/toggles-menu.sh touchpad"
   },
   {
@@ -995,7 +995,7 @@
     "id": "setup.security.idle.stay-awake",
     "icon": "󰅶",
     "label": "Stay awake",
-    "checked": "~/.config/hypr/scripts/toggles-menu.sh status | jq -e '.\"stay-awake\" == \"on\"' >/dev/null",
+    "checked": "~/.config/hypr/scripts/toggles-menu.sh check stay-awake on",
     "action": "~/.config/hypr/scripts/toggles-menu.sh stay-awake"
   },
   {
@@ -1777,7 +1777,7 @@
     "id": "system.suspend",
     "icon": "󰤄",
     "label": "Suspend",
-    "when": "~/.config/hypr/scripts/toggles-menu.sh status | jq -e '.\"stay-awake\" == \"off\"' >/dev/null",
+    "when": "~/.config/hypr/scripts/toggles-menu.sh check stay-awake off",
     "action": "loginctl lock-session && systemctl suspend"
   },
   {

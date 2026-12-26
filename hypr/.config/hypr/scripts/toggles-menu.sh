@@ -13,6 +13,7 @@ dry_run=0
 
 usage() {
   printf 'usage: %s [--dry-run] [menu|nightlight|dnd|stay-awake|screensaver|touchpad|suspend|bar|status]\n' "${0##*/}"
+  printf '       %s check <item> <on|off>  exit 0 when the item is in that state\n' "${0##*/}"
 }
 
 run() {
@@ -46,11 +47,13 @@ set_on() {
   fi
 }
 
+# Probes read the producer's whole output (grep without -q): under pipefail an
+# early-exiting grep -q can SIGPIPE the producer and flip a match to "off".
 state() {
   local item=$1
   case "$item" in
     nightlight)
-      "$script_dir/night-light.sh" status | grep -q '^night-light: on' && printf 'on' || printf 'off'
+      "$script_dir/night-light.sh" status | grep '^night-light: on' >/dev/null && printf 'on' || printf 'off'
       ;;
     dnd)
       [[ -x $notificationctl_command ]] &&
@@ -62,7 +65,7 @@ state() {
       ;;
     screensaver)
       [[ -x $screensaver_toggle ]] &&
-        "$screensaver_toggle" status | grep -qx 'screensaver: on' && printf 'on' || printf 'off'
+        "$screensaver_toggle" status | grep -x 'screensaver: on' >/dev/null && printf 'on' || printf 'off'
       ;;
     touchpad)
       "$hyprctl_command" devices -j | jq -e \
@@ -198,6 +201,21 @@ show_status() {
       bar: $bar}'
 }
 
+# Read-only: one probe instead of status's seven, for menu guards that ask a
+# single question. It answers exactly what `status | jq -e '.<item> == "<want>"'`
+# did, so it also fails (1) without jq, and a wrong operand count, unknown item
+# or unknown state exits 2.
+check_state() {
+  local item=${1:-} want=${2:-} actual
+  # Exactly two operands, checked before any helper runs: a stray extra word
+  # must not turn into an answer.
+  (($# == 2)) || { usage >&2; return 2; }
+  [[ $want == on || $want == off ]] || { usage >&2; return 2; }
+  command -v jq >/dev/null 2>&1 || return 1
+  actual=$(state "$item") || return 2
+  [[ $actual == "$want" ]]
+}
+
 show_menu() {
   local choice options
   options=$(printf '%s\n' \
@@ -233,5 +251,6 @@ case ${1:-menu} in
   menu) show_menu ;;
   nightlight|dnd|stay-awake|screensaver|touchpad|suspend|bar) toggle_item "$1" ;;
   status) show_status ;;
+  check) shift; check_state "$@" ;;
   *) usage >&2; exit 2 ;;
 esac

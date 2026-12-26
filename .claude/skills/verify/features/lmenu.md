@@ -60,6 +60,12 @@ Preconditions:
   that call `hyprctl` or `nmcli` get the stand-in's exit 1, so rows they
   guard can show differently than on the live desktop. Compare against
   `calls.log` before you call a missing row a bug.
+- Most shipped guards call `~/.config/hypr/scripts/...`, and the sandbox home
+  has no such path, so each of those guards fails as "absent" and its rows show
+  in their default state. To run the real guards (the toggle ticks, for
+  example), link the worktree's scripts in first:
+  `$V run --label link-scripts -- bash -c 'ln -s "$PWD/hypr/.config/hypr/scripts" "$HOME/.config/hypr/scripts"'`.
+  Inside that run, `~/.config/hypr/scripts` is then the worktree copy.
 - Row and call counts depend on the host's installed tools, because guards
   check `command -v` first. On a Debian server without `qrencode` or
   Quickshell, the root listed 203 rows and called no `nmcli`, and
