@@ -90,7 +90,10 @@ for name in 'Zebra.PNG' 'apple.jpg' 'Éclair.jpg' '_under.png' 'a b.jpg' 'q"uote
     $'tab\there.jpg' $'nl\nname.png' $'esc\e[0m.png' $'del\x7f.jpg' '雪 景色.png' '😀.jpg' 'Sub Dir/in sub.jpg'; do
   printf x > "$lib/$name"
 done
-printf x > "$lib/$(printf 'bad\377utf8.jpg')"
+for raw in 'bad\377utf8.jpg' 'over\300\200long.png' 'sur\355\240\200rogate.png' 'big\364\220\200\200.png' 'trunc\342\200.jpg'; do
+  printf x > "$lib/$(printf "$raw")"
+done
+printf x > "$lib/literal-$(printf '\357\277\275').jpg"
 mkdir -p "$test_root/stub"
 printf '#!/bin/sh\nexit 0\n' > "$test_root/stub/notify-send"
 chmod +x "$test_root/stub/notify-send"
@@ -130,6 +133,11 @@ QtObject {
   Component.onCompleted: {
     const WS = WallpaperState, F = Fake
 
+    // The very first run printing nothing (exit 0) is an error, not "unchanged".
+    F.text = ""
+    WS.togglePanel("DP-1")
+    check("first run, empty output: error, no list", WS.lastError.indexOf("Could not read the wallpaper list") === 0 && WS.localItems.length === 0)
+    WS.togglePanel("DP-1")
     F.text = lib(["a.png", "b.png", "c.jpg"])
     WS.togglePanel("DP-1")
     check("asks the picker for the compact list", F.calls[0] === "index --paths")
@@ -208,8 +216,14 @@ QtObject {
     F.text = app.weird
     WS.activeSlug = ""
     reopen()
-    const old = legacyEntries(app.legacyText)
-    check("awkward library: as many entries as the old index", WS.localItems.length === old.length && old.length === 15)
+    // The old index lists a name that is not UTF-8 under a mangled spelling (U+FFFD)
+    // that is no file; the compact list leaves it out. Everything else is identical.
+    const all = legacyEntries(app.legacyText)
+    const old = all.filter(i => i.path.indexOf("\ufffd") < 0 || i.name === "literal-\ufffd.jpg")
+    check("old index has the 5 bad-UTF-8 names under mangled spellings", all.length - old.length === 5 && all.length === 20)
+    check("awkward library: as many entries as the old index minus those", WS.localItems.length === old.length && old.length === 15)
+    check("a real U+FFFD name is listed once, as itself", WS.localItems.filter(i => i.name === "literal-\ufffd.jpg").length === 1
+      && WS.localItems.filter(i => i.path.indexOf("\ufffd") >= 0).length === 1)
     check("awkward library: every entry equals the one the old index built",
       JSON.stringify(WS.localItems) === JSON.stringify(old))
     check("awkward library: order is the picker's", WS.localItems.map(i => i.path).join("|") === old.map(i => i.path).join("|"))

@@ -392,9 +392,13 @@ rate of the last transition.
 The picker lists local wallpapers (JPG and PNG, symlinks followed, sorted
 ignoring case) two ways. `hypr-wallpaper-picker index` prints one JSON object
 per file, as before. `index --paths` prints the same files in the same order
-as one compact JSON array of paths, a quarter of the text or less. The shell asks for
-that form, derives each name from its path, and keeps the list it already has
-when the text is unchanged.
+as one compact JSON array of paths: for 4,205 wallpapers under
+`~/Pictures/Wallpapers` that is 0.28 MB instead of 1.39 MB (the saving depends
+on how long the folder path is). The shell asks for that form, derives each
+name from its path, and keeps the list it already has when the text is
+unchanged. A file whose name is not valid UTF-8 is left out of `--paths`: it
+cannot be written as JSON, and `index` lists it under a mangled name that is
+no file.
 
 Validate with `bash tests/wallpaper-fx.test.sh`, `python3 tests/wallfx.test.py`,
 `bash tests/hypr-wallpaper-picker.test.sh` and `bash tests/wallpaper-state.test.sh`

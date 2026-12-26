@@ -139,8 +139,9 @@ Singleton {
     id: indexProc
     command: [root.backend, "index", "--paths"]
     // The last listing we built entries from. An unchanged library prints the
-    // same text, so the list is kept instead of rebuilt.
-    property string lastText: ""
+    // same text, so the list is kept instead of rebuilt. null until one parses:
+    // an empty output is an error, never "unchanged".
+    property var lastText: null
     stdout: StdioCollector { id: indexOut }
     stderr: StdioCollector { id: indexErr }
     onExited: function (code) {

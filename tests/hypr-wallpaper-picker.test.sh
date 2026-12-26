@@ -85,7 +85,13 @@ printf x > "$paths_root/elsewhere/target.png"
 ln -s elsewhere/target.png "$paths_root/linked-file.png"
 ln -s elsewhere "$paths_root/linked-dir"
 ln -s missing.png "$paths_root/broken.png"
-printf x > "$paths_root/$(printf 'bad\377utf8.jpg')"
+# Names that are not UTF-8 cannot be JSON strings; a real U+FFFD name can.
+invalid_names=0
+for raw in 'bad\377utf8.jpg' 'over\300\200long.png' 'sur\355\240\200rogate.png' 'big\364\220\200\200.png' 'trunc\342\200.jpg'; do
+    printf x > "$paths_root/$(printf "$raw")"
+    invalid_names=$((invalid_names + 1))
+done
+printf x > "$paths_root/literal-$(printf '\357\277\275').jpg"
 
 # The picker runs as a program here, so notify-send must be a stand-in on PATH
 # and never the real one.
@@ -104,16 +110,44 @@ chmod 000 "$paths_root/locked"
 legacy_items "$paths_root" > "$test_root/legacy.json"
 new_paths "$paths_root" > "$test_root/paths.json"
 paths_count="$(jq 'length' "$test_root/paths.json")"
-assert_eq "$(jq '.items | length' "$test_root/legacy.json")" "$paths_count"
-((paths_count >= 25)) || fail "expected the weird-name fixture, got $paths_count paths"
-# Same files, same order, same names. Invalid UTF-8 is compared after decoding.
-python3 -I - "$test_root/legacy.json" "$test_root/paths.json" <<'PY' || fail "index --paths differs from index"
+((paths_count >= 24)) || fail "expected the weird-name fixture, got $paths_count paths"
+# Strict output: valid UTF-8, one JSON array, nothing else.
+python3 -I - "$test_root/paths.json" <<'PY' || fail "index --paths is not strict UTF-8 JSON"
 import json, sys
-legacy = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "replace"))["items"]
-paths = json.loads(open(sys.argv[2], "rb").read().decode("utf-8", "replace"))
-assert [i["path"] for i in legacy] == paths, "paths or order differ"
-assert [i["name"] for i in legacy] == [p.rsplit("/", 1)[-1] for p in paths], "names differ"
-assert all(i["slug"] == i["path"] == i["wallpaper"] for i in legacy)
+raw = open(sys.argv[1], "rb").read()
+assert raw.endswith(b"\n") and raw.count(b"\n") == 1, "not one line"
+text = raw.decode("utf-8")  # strict: raises on any invalid byte
+paths = json.loads(text)
+assert isinstance(paths, list) and all(isinstance(p, str) and p for p in paths)
+PY
+# The truth: what find lists, in sort -z -f order, as bytes. A path that is not
+# valid UTF-8 is absent; everything else is listed exactly once, with its
+# exact characters (a real U+FFFD name is not confused with a bad byte).
+{ find -L "$paths_root" -type f \( -iname '*.jpg' -o -iname '*.png' \) -print0 2>/dev/null || :; } | sort -z -f > "$test_root/truth.bin"
+python3 -I - "$test_root/truth.bin" "$test_root/paths.json" "$test_root/legacy.json" "$invalid_names" <<'PY' || fail "index --paths differs from find | sort -z -f"
+import json, sys
+truth = []
+bad = 0
+for raw in open(sys.argv[1], "rb").read().split(b"\0"):
+    if not raw:
+        continue
+    try:
+        truth.append(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        bad += 1
+paths = json.loads(open(sys.argv[2], "rb").read().decode("utf-8"))
+assert bad == int(sys.argv[4]) and len(truth) == len(paths), (bad, len(truth), len(paths))
+assert paths == truth, "paths or order differ from find | sort -z -f"
+assert sum("\ufffd" in p for p in paths) == 1, "the real U+FFFD name must appear once"
+assert len(set(paths)) == len(paths)
+# Derived fields: the old index gives the same file, name, slug and wallpaper for every listed path
+legacy = {i["path"]: i for i in json.loads(open(sys.argv[3], "rb").read().decode("utf-8"))["items"]}
+for p in paths:
+    i = legacy[p]
+    assert i["name"] == p.rsplit("/", 1)[-1] and i["slug"] == i["wallpaper"] == p and i["kind"] == "local", p
+# and nothing else except the mangled spellings of the bad names
+extra = [k for k in legacy if k not in set(paths)]
+assert len(extra) == bad and all("\ufffd" in k for k in extra), extra
 PY
 for needle in 'q"uote.jpg' 'back\slash.png' $'del\x7f.jpg' 'dir.jpg'; do
     if [[ "$needle" == dir.jpg ]]; then
@@ -136,7 +170,8 @@ if command -v node >/dev/null 2>&1; then
       const fs = require("fs")
       const paths = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
       const legacy = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).items
-      if (JSON.stringify(paths) !== JSON.stringify(legacy.map(i => i.path))) process.exit(1)
+      const kept = legacy.map(i => i.path).filter(p => paths.includes(p))
+      if (JSON.stringify(paths) !== JSON.stringify(kept)) process.exit(1)
     ' "$test_root/paths.json" "$test_root/legacy.json" || \
         fail "node did not read index --paths the way jq reads index"
 else
@@ -185,13 +220,14 @@ done
 
 # A failing stage is an error, not a silent empty list; the next run recovers.
 mkdir -p "$test_root/failbin"
-printf '#!/bin/sh\nexit 1\n' > "$test_root/failbin/sed"
-chmod +x "$test_root/failbin/sed"
+printf '#!/bin/sh\nexit 1\n' > "$test_root/failbin/python3"
+chmod +x "$test_root/failbin/python3"
 if out="$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$paths_root" "$picker" index --paths 2>/dev/null)"; then
     fail "a failing serializer was reported as success"
 fi
 assert_eq '' "$out"
-assert_eq "$(legacy_items "$paths_root" | jq '.items | length')" "$(new_paths "$paths_root" | jq 'length')"
+assert_eq "$((paths_count + 1 + invalid_names))" "$(legacy_items "$paths_root" | jq '.items | length')"
+assert_eq "$((paths_count + 1))" "$(new_paths "$paths_root" | jq 'length')"
 
 cat > "$test_root/wallhaven.json" <<'JSON'
 {"data":[{"id":"abc123","path":"https://w.wallhaven.cc/full/ab/wallhaven-abc123.png","thumbs":{"large":"https://th.wallhaven.cc/lg/ab/abc123.jpg"},"resolution":"2560x1440"}],"meta":{"current_page":1,"last_page":2}}
