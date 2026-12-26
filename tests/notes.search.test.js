@@ -144,6 +144,27 @@ const names = (notes, query) => logic.matching(notes, query).map(n => n.path)
   }
 }
 
+// ---- the same list object changed in place: moved rows, swapped texts, removed rows ----
+{
+  const notes = list(30, 600)
+  const keys = ["meeting", "python error", "kzqswap", "x"]
+  keys.forEach(key => same(notes, key, "in place before"))
+  notes.reverse()
+  keys.forEach(key => same(notes, key, "in place reversed"))
+  notes.sort((a, b) => a.text.length - b.text.length)
+  keys.forEach(key => same(notes, key, "in place sorted"))
+  const swap = notes[2].text
+  notes[2].text = notes[5].text + " kzqswap"
+  notes[5].text = swap
+  keys.forEach(key => same(notes, key, "in place swapped texts"))
+  notes.splice(3, 4)
+  keys.forEach(key => same(notes, key, "in place rows removed"))
+  notes.unshift({ path: "/n/inserted.md", mtime: 9, text: "kzqswap inserted" })
+  notes.push({ path: notes[1].path, mtime: 9, text: "same path again, kzqswap" })
+  keys.forEach(key => same(notes, key, "in place rows added, one path twice"))
+  logic.matching(notes, "")
+}
+
 // ---- searching in order, with the lists made as NotesState makes them ----
 {
   let notes = list(60, 900)
