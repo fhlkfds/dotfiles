@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 
 def error(title: str, message: str) -> dict:
@@ -46,7 +45,10 @@ def neovim() -> dict:
                 f"vim.fn.writefile({{vim.json.encode(maps)}}, {lua_path})"
             )
             try:
-                subprocess.run([binary, "--headless", "+lua " + command, "+qa!"],
+                # -i NONE skips the ShaDa file (history, marks, registers): no read, and no
+                # rewrite of the user's real file on exit. The config runs before ShaDa is
+                # read, so the maps are the same unless the config itself runs :rshada.
+                subprocess.run([binary, "--headless", "-i", "NONE", "+lua " + command, "+qa!"],
                                check=True, timeout=20, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, text=True)
                 maps = json.loads(output.read_text(encoding="utf-8"))
@@ -85,10 +87,12 @@ HERDR_LABELS = {
 
 
 def read_toml(path: Path) -> dict:
+    import tomllib  # only Herdr needs it; importing here keeps the Neovim path ~4 ms faster
     return tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
 def herdr() -> dict:
+    import tomllib
     config_path = Path(os.environ.get("HERDR_CONFIG") or Path.home() / ".config/herdr/config.toml")
     fixture = os.environ.get("APPLICATION_KEYBINDS_HERDR_DEFAULT_CONFIG")
     defaults: dict = {}
