@@ -203,9 +203,13 @@ show_status() {
 
 # Read-only: one probe instead of status's seven, for menu guards that ask a
 # single question. It answers exactly what `status | jq -e '.<item> == "<want>"'`
-# did, so it also fails (1) without jq, and an unknown item or state exits 2.
+# did, so it also fails (1) without jq, and a wrong operand count, unknown item
+# or unknown state exits 2.
 check_state() {
   local item=${1:-} want=${2:-} actual
+  # Exactly two operands, checked before any helper runs: a stray extra word
+  # must not turn into an answer.
+  (($# == 2)) || { usage >&2; return 2; }
   [[ $want == on || $want == off ]] || { usage >&2; return 2; }
   command -v jq >/dev/null 2>&1 || return 1
   actual=$(state "$item") || return 2

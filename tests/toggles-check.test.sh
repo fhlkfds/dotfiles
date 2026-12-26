@@ -182,6 +182,35 @@ rc=0; "$toggles" check dnd maybe 2>/dev/null || rc=$?
 rc=0; "$toggles" check 2>/dev/null || rc=$?
 [[ $rc == 2 ]] || fail "check with no arguments exited $rc, not 2"
 
+# Exactly two operands, rejected before any helper runs, even when the answer
+# would otherwise be true (an absent helper reads off) or a helper is present.
+reset_fx
+set_item dnd on
+touch "$NIGHT_LIGHT_STATE_FILE"
+arity_cases=(
+  'dnd'
+  'dnd on extra'
+  'dnd off extra'
+  'dnd on off'
+  'dnd on extra more'
+  ''
+  'dnd off ""'
+)
+for spec in "${arity_cases[@]}"; do
+  eval "set -- $spec"
+  for helper in "$NOTIFICATIONCTL" "$test_root/missing"; do
+    : >"$fx/calls"
+    rc=0; NOTIFICATIONCTL=$helper "$toggles" check "$@" 2>"$test_root/arity.err" || rc=$?
+    [[ $rc == 2 ]] || fail "check with $# operands ($spec) exited $rc, not 2"
+    [[ ! -s $fx/calls ]] || fail "check with $# operands ($spec) probed: $(tr '\n' ';' <"$fx/calls")"
+    grep -q '^usage:' "$test_root/arity.err" || fail "check with $# operands ($spec) printed no usage"
+  done
+done
+printf 'ok   check demands exactly two operands before any probe\n'
+# Valid calls keep their answers beside the arity rule.
+NOTIFICATIONCTL="$test_root/missing" new_guard dnd off || fail 'valid check dnd off changed'
+new_guard dnd on || fail 'valid check dnd on changed'
+
 # --- jq missing: neither answer may be true (status | jq -e failed too) -----
 nojq="$test_root/nojq"
 mkdir -p "$nojq"
