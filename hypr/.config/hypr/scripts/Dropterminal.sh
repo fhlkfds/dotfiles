@@ -267,6 +267,30 @@ terminal_in_special() {
   fi
 }
 
+# One new scratchpad window, as "<address> <ready>". ready is 1 once it is
+# mapped with a real size. Empty unless exactly one window is new.
+NEW_WINDOW_FILTER='
+  [.[] | select(.workspace.name == "special:scratchpad") |
+   select(.address as $addr | all($before[]; .address != $addr))] |
+  if length == 1 then .[0] |
+    "\(.address) \(if (.mapped // false) and (.size[0] // 0) > 0 and (.size[1] // 0) > 0 then 1 else 0 end)"
+  else empty end'
+
+# The new window used to get a flat 0.2 s to finish mapping. A window that is
+# already mapped with a real size skips it; any other is polled for at most the
+# same 0.2 s, and the toggle goes on either way.
+settle_new_window() {
+  local addr="$1" ready="$2" tries found
+  for ((tries = 0; tries < 4; tries++)); do
+    [[ $ready == 1 ]] && return 0
+    sleep 0.05
+    found=$(hyprctl clients -j | jq -r --arg ADDR "$addr" '
+      any(.[]; .address == $ADDR and (.mapped // false) and (.size[0] // 0) > 0 and (.size[1] // 0) > 0)')
+    [[ $found == true ]] && ready=1
+  done
+  return 0
+}
+
 # Function to spawn terminal and capture its address
 spawn_terminal() {
   debug_echo "Creating new dropdown terminal with command: $TERMINAL_CMD"
@@ -290,23 +314,22 @@ spawn_terminal() {
   hyprctl dispatch "hl.dsp.exec_cmd($(lua_string "$TERMINAL_CMD"), { float = true, size = { $width, $height }, workspace = \"special:scratchpad silent\" })"
 
   # A slow terminal must never make us move an unrelated existing window.
-  local new_addr=""
+  # The same query reports whether that one new window is mapped with a real
+  # size, so the settle wait below can be skipped when it already is.
+  local new_addr="" ready=0 found=""
   for _ in {1..40}; do
-    new_addr=$(hyprctl clients -j | jq -r --argjson before "$windows_before" '
-      [.[] | select(.workspace.name == "special:scratchpad") |
-       select(.address as $addr | all($before[]; .address != $addr))] |
-      if length == 1 then .[0].address else empty end')
-    [[ -z $new_addr ]] || break
+    found=$(hyprctl clients -j | jq -r --argjson before "$windows_before" "$NEW_WINDOW_FILTER")
+    [[ -z $found ]] || break
     sleep 0.05
   done
+  read -r new_addr ready <<<"$found"
 
   if [ -n "$new_addr" ] && [ "$new_addr" != "null" ]; then
     # Store the address and monitor name
     echo "$new_addr $monitor_name" >"$ADDR_FILE"
     debug_echo "Terminal created with address: $new_addr in special workspace on monitor $monitor_name"
 
-    # Small delay to ensure it's properly in special workspace
-    sleep 0.2
+    settle_new_window "$new_addr" "$ready"
 
     # Now bring it back with the same animation as subsequent shows
     # Use movetoworkspacesilent to avoid affecting workspace history

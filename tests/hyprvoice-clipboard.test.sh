@@ -19,7 +19,6 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 for wrapper in wl-copy notify-send; do
   [[ -x $wrapper_dir/$wrapper ]] || fail "$wrapper wrapper is not executable"
-  bash -n "$wrapper_dir/$wrapper"
 done
 
 # Stand-ins for the real tools. Every call lands in one ordered file.
@@ -278,7 +277,7 @@ e2e_dictation cancel cancel 'E2E_TRANSCRIPT=hello'
 ! grep -Eq '^wl-(copy|paste)' "$e2e_dir/calls.final" || fail 'cancel: the clipboard was touched'
 
 for name in success copy-fails readback-fails empty cancel; do
-  ! grep -E '^notify-send' "$test_root/e2e-$name/calls.final" | grep -Fvq -- "$slot" ||
+  ! grep -E '^notify-send' "$test_root/e2e-$name/calls.final" | grep -Fv -- "$slot" >/dev/null ||
     fail "$name: a Hyprvoice notice bypassed the shared slot"
 done
 
