@@ -14,12 +14,17 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
-import urllib.parse
 from pathlib import Path
-from typing import Any
+
+# Every persistence call (_write-active, _archive, ...) starts a fresh Python, so
+# imports only the IPC and focus commands need (subprocess, urllib.parse) load
+# inside those functions, and typing is for annotations only.
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    import subprocess
+    from typing import Any
 
 
 STATE_HOME = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
@@ -122,6 +127,7 @@ def remove_images(key: str) -> None:
 def local_image_path(value: Any) -> Path | None:
     text = str(value or "")
     if text.startswith("file://"):
+        import urllib.parse
         text = urllib.parse.unquote(urllib.parse.urlparse(text).path)
     if not text.startswith("/"):
         return None
@@ -203,6 +209,7 @@ def prune_history(limit: int) -> None:
 
 
 def run_quickshell(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    import subprocess
     return subprocess.run(argv, text=True, capture_output=True, timeout=5, check=False)
 
 
@@ -225,6 +232,7 @@ def shell_pid(binary: str) -> int | None:
 
 
 def ipc_call(method: str) -> subprocess.CompletedProcess[str]:
+    import subprocess
     binary = (os.environ.get("NOTIFICATIONCTL_QUICKSHELL")
               or shutil.which("quickshell") or shutil.which("qs"))
     if not binary:
@@ -316,6 +324,7 @@ def score_window(window: dict[str, Any], candidates: list[str]) -> tuple[int, in
 
 
 def focus_app(entry: dict[str, Any]) -> bool:
+    import subprocess
     candidates = focus_candidates(entry)
     if not candidates or not shutil.which("hyprctl"):
         return False
