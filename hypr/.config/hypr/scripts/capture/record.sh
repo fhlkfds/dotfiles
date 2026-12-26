@@ -22,45 +22,27 @@
 # =============================================================================
 set -euo pipefail
 
+# Hot path: the bar, lmenu guards and the capture menu poll `status`. Answer it
+# from state.sh alone, before the rest of the capture system is sourced.
+if [[ ${1:-} == status ]]; then
+  _state_dir=${BASH_SOURCE[0]%/*}
+  [[ $_state_dir != "${BASH_SOURCE[0]}" ]] || _state_dir=.
+  # shellcheck source=hypr/.config/hypr/scripts/capture/state.sh
+  source "$_state_dir/state.sh"
+  record_status
+  exit 0
+fi
+
 _dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=hypr/.config/hypr/scripts/capture/select.sh
 source "$_dir/select.sh"
 
-PIDFILE="$CAPTURE_RUNTIME/record.pid"
 OUTFILE_REF="$CAPTURE_RUNTIME/record.out"
 WEBCAM_PIDFILE="$CAPTURE_RUNTIME/webcam.pid"
 WEBCAM_SIZEFILE="$CAPTURE_RUNTIME/webcam.size"
 WEBCAM_SOCKET="$CAPTURE_RUNTIME/webcam.sock"
 WEBCAM_LOG="$CAPTURE_RUNTIME/webcam.log"
 THUMB="$CAPTURE_RUNTIME/record-thumb.png"
-
-RECORDER=gpu-screen-recorder
-proc_root=${CAPTURE_PROC_ROOT:-/proc}
-
-# --- state -------------------------------------------------------------------
-
-capture_process_matches() {
-  local pid=$1 executable=$2
-  local -a argv=()
-  [[ $pid =~ ^[1-9][0-9]*$ && -O $proc_root/$pid ]] || return 1
-  mapfile -d '' -t argv <"$proc_root/$pid/cmdline" 2>/dev/null || return 1
-  [[ ${argv[0]:-} == "$executable" || ${argv[0]:-} == */"$executable" ]] || return 1
-  [[ $executable != mpv || " ${argv[*]} " == *' --title=capture-webcam '* ]]
-}
-
-# Prints the live recorder pid, or nothing. Clears a stale pidfile as a side
-# effect so the next toggle starts cleanly instead of refusing forever.
-record_pid() {
-  [ -f "$PIDFILE" ] || return 1
-  local pid
-  pid=$(cat "$PIDFILE" 2>/dev/null || true)
-  if capture_process_matches "$pid" "$RECORDER"; then
-    printf '%s' "$pid"
-    return 0
-  fi
-  rm -f "$PIDFILE"
-  return 1
-}
 
 # Tell the bar's REC pill to re-read status now. It polls slowly as a backstop
 # for a crashed recorder; start and stop announce themselves. Detached so a
@@ -69,14 +51,6 @@ record_refresh_bar() {
   command -v quickshell >/dev/null 2>&1 &&
     { quickshell ipc call record refresh >/dev/null 2>&1 & }
   return 0
-}
-
-record_status() {
-  if record_pid >/dev/null; then
-    printf 'recording\n'
-  else
-    printf 'idle\n'
-  fi
 }
 
 # --- audio -------------------------------------------------------------------
@@ -574,7 +548,6 @@ ACTION="${1:-toggle}"
 shift || true
 
 case "$ACTION" in
-  status)  record_status ;;
   start)   record_start "$@" ;;
   stop)    record_stop ;;
   menu)    record_menu ;;
