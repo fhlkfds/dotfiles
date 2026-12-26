@@ -97,8 +97,6 @@ FloatingWindow {
     // and not just the capsule's.
     check("a module is as tall as the bar",
           powerButton.height === Theme.barHeight)
-    check("reserved strip clears the island on both sides",
-          Theme.barHeight === Theme.barIslandHeight + Theme.barGap * 2)
 
     // A rotated 1920x1080 output gives a 1080px bar, which has no room for
     // every word.

@@ -22,11 +22,48 @@ Scope {
     }
   }
   Item { visible: true; OsdPill { id: pill; osd: OsdState } }
-  FileView { id: brightnessWriter; path: smoke.backlight + "/actual_brightness"; atomicWrites: false }
+  // Atomic, so the watcher never reads a truncated file as a 0 reading.
+  FileView { id: brightnessWriter; path: smoke.backlight + "/actual_brightness"; atomicWrites: true }
 
   function check(name, condition) {
     if (condition) console.log("ok   " + name)
     else { console.log("FAIL " + name); ++smoke.failures }
+  }
+
+  // The brightness reading arrives asynchronously, so the last assertions wait
+  // for the pill to switch to brightness, bounded by a deadline.
+  property bool awaitingBrightness: false
+
+  function finish() {
+    console.log("osd smoke done: " + smoke.failures + " failures")
+    Qt.quit()
+  }
+
+  function finishBrightness() {
+    if (!smoke.awaitingBrightness) return
+    smoke.awaitingBrightness = false
+    brightnessDeadline.stop()
+    check("a brightness change takes over the pill", osd.visible && osd.kind === "brightness" && osd.level === 75)
+    check("the brightness pill uses its own glyph", osd.glyph !== fakeAudio.glyph)
+    smoke.finish()
+  }
+
+  Connections {
+    target: smoke.osd
+    function onKindChanged() {
+      // Deferred so the pill's level and glyph have settled before we read them.
+      if (smoke.awaitingBrightness && smoke.osd.kind === "brightness") Qt.callLater(smoke.finishBrightness)
+    }
+  }
+
+  Timer {
+    id: brightnessDeadline
+    interval: 3000
+    onTriggered: {
+      smoke.check("a brightness change arrives within 3000 ms", false)
+      smoke.awaitingBrightness = false
+      smoke.finish()
+    }
   }
 
   // [delay before the step in ms, step]
@@ -55,10 +92,6 @@ Scope {
       check("muting shows the pill", osd.visible && pill.osd.text === "Muted" && pill.fill === 0)
       check("the backlight fixture is found", osd.backlightDir.indexOf("fixture_backlight") >= 0)
       brightnessWriter.setText("150\n")
-    }],
-    [400, function () {
-      check("a brightness change takes over the pill", osd.visible && osd.kind === "brightness" && osd.level === 75)
-      check("the brightness pill uses its own glyph", osd.glyph !== fakeAudio.glyph)
     }]
   ]
 
@@ -73,8 +106,9 @@ Scope {
         interval = smoke.steps[smoke.step][0]
         start()
       } else {
-        console.log("osd smoke done: " + smoke.failures + " failures")
-        Qt.quit()
+        // Last step: wait for the brightness change instead of a fixed delay.
+        smoke.awaitingBrightness = true
+        brightnessDeadline.start()
       }
     }
   }

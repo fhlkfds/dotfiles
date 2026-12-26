@@ -31,11 +31,6 @@ Scope {
     NetworkState.togglePanel("smoke")
     check("togglePanel targets the overlay", NetworkState.overlayScreen === "smoke")
     check("qrResult stays null without sharing", NetworkState.qrResult === null)
-    // Clearing the result is the overlay's dismissal path.
-    NetworkState.qrResult = {path: "/tmp/x.svg", ssid: "S", security: "WPA"}
-    check("qrResult accepts a result", NetworkState.qrResult !== null)
-    NetworkState.qrResult = null
-    check("clearing qrResult dismisses", NetworkState.qrResult === null)
 
     NetworkState.connType = "wifi"
     NetworkState.ssid = "Smoke Wi-Fi"

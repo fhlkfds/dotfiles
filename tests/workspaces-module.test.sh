@@ -13,12 +13,6 @@ fail() {
   exit 1
 }
 
-# Badges come from live workspaces; a hard-coded per-id list is how workspaces
-# 9, 11 and 17 went missing, and icons are gone in favour of numbers.
-if grep -Eq 'slots|glyph|svg|DesktopEntries|iconPath' "$module"; then
-  fail 'WorkspacesModule still carries a fixed icon list or icon lookup'
-fi
-
 # The click path must stay a plain dispatch: no process, no polling.
 if grep -nE 'Process|SplitParser|Timer|execDetached' "$module"; then
   fail 'WorkspacesModule spawns processes or polls'

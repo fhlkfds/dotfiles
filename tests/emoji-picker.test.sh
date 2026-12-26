@@ -25,8 +25,6 @@ awk -F'@' '$1 ~ /[[:space:]]/ { print; found = 1 } END { exit(found ? 0 : 1) }' 
 # Keywords survive as invisible search terms rather than being dropped.
 grep -Fq '😀@meta|grinning face' "$test_root/rows.out" ||
   fail 'the grinning face row lost its meta search keywords'
-grep -cFq '@meta|' "$test_root/rows.out" ||
-  fail 'rows are missing the meta row option'
 [[ $(grep -Fc '@meta|' "$test_root/rows.out") == "$rows" ]] ||
   fail 'not every row carries meta search terms'
 
@@ -50,10 +48,10 @@ fi
 if command -v rofi >/dev/null; then
   rofi -theme "$theme" -dump-theme >"$test_root/dump.rasi" 2>/dev/null
   sed -n '/^[[:space:]]*element {/,/^[[:space:]]*}/p' "$test_root/dump.rasi" |
-    grep -Fq 'Noto Color Emoji' ||
+    grep -F 'Noto Color Emoji' >/dev/null ||
     fail 'the emoji font is not set on element, so rows will clip the glyphs'
   sed -n '/^[[:space:]]*listview {/,/^[[:space:]]*}/p' "$test_root/dump.rasi" |
-    grep -Eq 'columns:[[:space:]]*8;' ||
+    grep -E 'columns:[[:space:]]*8;' >/dev/null ||
     fail 'the resolved theme is not an 8-column grid'
 fi
 
