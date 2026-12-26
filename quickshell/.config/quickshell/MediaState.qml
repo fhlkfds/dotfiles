@@ -177,11 +177,19 @@ Singleton {
     ignoreUnknownSignals: true
     function onPositionChanged() { if (!root.dragging) root.resyncPosition() }
     function onPlaybackStateChanged() { root.resyncPosition() }
-    function onTrackChanged() { root.resyncPosition() }
+    function onTrackChanged() { root.cancelSeek(); root.resyncPosition() }
     function onLengthChanged() { root.resyncPosition() }
   }
 
-  onActiveChanged: root.resyncPosition()
+  // `active` re-evaluates on every stamp refresh; act only on a real switch.
+  property var currentPlayer: null
+  onActiveChanged: {
+    if (root.active === root.currentPlayer)
+      return
+    root.currentPlayer = root.active
+    root.cancelSeek()
+    root.resyncPosition()
+  }
 
   // The media panel is the only thing that shows the timeline. Nothing else
   // reads the extrapolated position.
@@ -231,6 +239,8 @@ Singleton {
   readonly property bool canSeek: active !== null && active.canSeek
                                && active.lengthSupported && length > 0
 
+  // Seconds into the active track; -1 when none is queued. A player or track
+  // change cancels it, so it never lands on another track.
   property real pendingSeek: -1
 
   // Updates the local position immediately so the handle tracks the cursor,
@@ -242,8 +252,13 @@ Singleton {
     root.positionBase = frac * root.length
     root.positionBaseMs = Date.now()
     root.effectivePosition = root.positionBase
-    root.pendingSeek = frac
+    root.pendingSeek = root.positionBase
     seekTimer.restart()
+  }
+
+  function cancelSeek() {
+    seekTimer.stop()
+    root.pendingSeek = -1
   }
 
   Timer {
@@ -251,10 +266,8 @@ Singleton {
     interval: 80
     repeat: false
     onTriggered: {
-      const p = root.active
-      if (!p || root.pendingSeek < 0)
-        return
-      p.position = root.pendingSeek * root.length
+      if (root.active && root.pendingSeek >= 0)
+        root.active.position = root.pendingSeek
       root.pendingSeek = -1
     }
   }

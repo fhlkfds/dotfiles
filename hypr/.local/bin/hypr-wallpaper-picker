@@ -44,32 +44,87 @@ list_wallpapers() {
       })}'
 }
 
+# Sends TERM to the given pids that are still children of this shell, then
+# waits for them. Any other pid is skipped: once reaped, it can belong to an
+# unrelated process.
+stop_children() {
+    local pid stat
+    local -a owned=()
+    for pid; do
+        read -r stat 2>/dev/null < "/proc/$pid/stat" || continue
+        stat="${stat##*) }"
+        stat="${stat#* }"
+        [[ "${stat%% *}" != "$BASHPID" ]] || owned+=("$pid")
+    done
+    ((${#owned[@]})) || return 0
+    kill -TERM "${owned[@]}" 2>/dev/null
+    wait "${owned[@]}" 2>/dev/null
+    return 0
+}
+
 # Fetches one preview into <dir>/<id>.jpg, or leaves nothing behind. It writes
-# <id>.part first, so only a complete, non-empty download ever carries the final
-# name. curl's status code goes to a private <id>.code file, never to stdout; a
-# 429 leaves <dir>/.throttled for the scheduler. TERM stops its curl too, so a
-# cancelled search leaves no transfer running.
+# <id>.part first, so only a complete, non-empty download carries the final
+# name. It retries by itself because curl's --retry reports a 429 only after its
+# last attempt: the first 429 leaves <dir>/.throttled at once, then this waits
+# out Retry-After and retries. A third 429, or a Retry-After over 10 s or not in
+# seconds, leaves <dir>/.halted instead. Other transient failures retry after
+# 1 s and 2 s, as curl's would. Each command runs in the background so TERM
+# interrupts the wait and stops it too.
 fetch_preview() {
-    local id="$1" thumbnail="$2" dir="$3" curl_pid=""
-    trap 'kill "${curl_pid:-}" 2>/dev/null; rm -f -- "$dir/$id.part" "$dir/$id.code"; exit 143' TERM HUP
-    curl -fsSL --proto '=https' --proto-redir '=https' \
-        --connect-timeout 5 --max-time 30 --retry 2 \
-        --write-out '%{http_code}' -o "$dir/$id.part" "$thumbnail" > "$dir/$id.code" &
-    curl_pid=$!
-    if wait "$curl_pid" && [[ -s "$dir/$id.part" ]]; then
-        mv -f -- "$dir/$id.part" "$dir/$id.jpg"
-    else
+    local id="$1" thumbnail="$2" dir="$3" attempt status code delay
+    trap 'stop_children "$!"; rm -f -- "$dir/$id.part" "$dir/$id.code"; exit 143' TERM HUP
+    for attempt in 1 2 3; do
+        status=0
+        curl -fsSL --proto '=https' --proto-redir '=https' \
+            --connect-timeout 5 --max-time 30 \
+            --write-out '%{http_code} %header{retry-after}' \
+            -o "$dir/$id.part" "$thumbnail" > "$dir/$id.code" &
+        wait "$!" || status=$?
+        if ((status == 0)) && [[ -s "$dir/$id.part" ]]; then
+            mv -f -- "$dir/$id.part" "$dir/$id.jpg"
+            break
+        fi
         rm -f -- "$dir/$id.part"
-    fi
-    [[ "$(<"$dir/$id.code")" == 429 ]] && : > "$dir/.throttled"
+        code="" delay=""
+        read -r code delay < "$dir/$id.code" || true
+        case "$status:$code" in
+            *:429)
+                : > "$dir/.throttled"
+                delay="${delay:-1}"
+                if [[ ! "$delay" =~ ^[0-9]{1,2}$ ]] || ((attempt == 3 || 10#$delay > 10)); then
+                    : > "$dir/.halted"
+                    break
+                fi
+                ;;
+            5:* | 6:* | 28:* | *:408 | *:50[0234] | *:52[24])
+                ((attempt < 3)) || break
+                delay="$attempt"
+                ;;
+            *) break ;;
+        esac
+        sleep "$delay" &
+        wait "$!" || true
+    done
     rm -f -- "$dir/$id.code"
     return 0
 }
 
+# Reaps one finished preview worker and drops it from the caller's live array,
+# which is all the TERM trap signals. Fails when there is no child to reap.
+reap_worker() {
+    local finished="" i
+    wait -n -p finished 2>/dev/null
+    [[ -n "$finished" ]] || return 1
+    for i in "${!live[@]}"; do
+        [[ "${live[i]}" != "$finished" ]] || unset "live[$i]"
+    done
+    live=("${live[@]}")
+}
+
 # Downloads the previews listed in a validated response, at most
 # HYPR_WALLPAPER_PREVIEW_JOBS at a time (default and ceiling 6) and one transfer
-# per unique id. Once any transfer is answered with HTTP 429, the downloads not
-# yet started run one at a time. Fills the array named by $3 with the ids that
+# per unique id. After a 429 the downloads not yet started run one at a time,
+# and after a halt none start. Fills the array named by $3 with the ids that
 # arrived, in API order. Every worker is reaped before this returns. A TERM, HUP
 # or INT stops the live workers and removes the preview directory and any extra
 # paths given after $3, then exits, leaving every other file alone.
@@ -78,7 +133,7 @@ download_previews() {
     local -n arrived="$3"
     local -a scratch=("$dir" "${@:4}") order=() live=()
     local -A seen=()
-    local rows id thumbnail finished i
+    local rows id thumbnail
     [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || jobs=6
     ((jobs <= 6)) || jobs=6
     arrived=()
@@ -87,33 +142,23 @@ download_previews() {
     # that wait -n could report instead of a worker.
     rows="$(jq -r '.data[] | [.id, .thumbs.large] | @tsv' "$response")" || return 1
 
-    # live holds only workers that have not been reaped, so the handler never
-    # signals a pid that is already gone (and could be reused).
-    trap 'kill "${live[@]}" 2>/dev/null; wait "${live[@]}" 2>/dev/null
-        rm -rf -- "${scratch[@]}"; exit 143' TERM INT HUP
+    trap 'stop_children "${live[@]}"; rm -rf -- "${scratch[@]}"; exit 143' TERM INT HUP
     while IFS=$'\t' read -r id thumbnail; do
         [[ -n "$id" && -z "${seen[$id]:-}" ]] || continue
         seen[$id]=1
         order+=("$id")
         [[ ! -e "$dir/.throttled" ]] || jobs=1
-        while ((${#live[@]} >= jobs)); do
-            finished=""
-            wait -n -p finished 2>/dev/null || true
-            [[ -n "${finished:-}" ]] || break
-            for i in "${!live[@]}"; do
-                [[ "${live[i]}" == "$finished" ]] && unset "live[$i]"
-            done
-            live=("${live[@]}")
+        while ((${#live[@]} >= jobs)) && reap_worker; do
             [[ ! -e "$dir/.throttled" ]] || jobs=1
         done
+        [[ ! -e "$dir/.halted" ]] || break
         fetch_preview "$id" "$thumbnail" "$dir" &
         live+=("$!")
     done <<< "$rows"
-    wait "${live[@]}" 2>/dev/null || true
-    live=()
+    while ((${#live[@]})) && reap_worker; do :; done
     trap - TERM INT HUP
 
-    rm -f -- "$dir/.throttled"
+    rm -f -- "$dir/.throttled" "$dir/.halted"
     for id in "${order[@]}"; do
         [[ -s "$dir/$id.jpg" ]] && arrived+=("$id")
     done
@@ -122,8 +167,8 @@ download_previews() {
 
 search_wallhaven() {
     # Optional paths after $2 are removed too if the search is cancelled.
-    local query="$1" page="$2" response_tmp preview_tmp output_tmp ids_json
-    local -a downloaded=()
+    local query="$1" page="$2" response_tmp preview_tmp output_tmp ids_json status
+    local -a downloaded=() scratch=()
 
     [[ -n "${query//[[:space:]]/}" && "$page" =~ ^[1-9][0-9]*$ ]] || {
         printf 'Invalid Wallhaven query or page\n' >&2
@@ -147,7 +192,11 @@ search_wallhaven() {
     }
 
     notify "Searching Wallhaven for: $query (page $page)"
-    if ! curl -fsSLG --proto '=https' --proto-redir '=https' \
+    # In the background, so TERM interrupts the wait and stops the request.
+    scratch=("$preview_tmp" "$response_tmp" "$output_tmp" "${@:3}")
+    trap 'stop_children "$!"; rm -rf -- "${scratch[@]}"; exit 143' TERM INT HUP
+    status=0
+    curl -fsSLG --proto '=https' --proto-redir '=https' \
         --connect-timeout 5 --max-time 30 "https://wallhaven.cc/api/v1/search" \
         --header "Cache-Control: no-cache" \
         --data-urlencode "q=$query" \
@@ -156,7 +205,10 @@ search_wallhaven() {
         --data-urlencode "purity=100" \
         --data-urlencode "sorting=relevance" \
         --data-urlencode "atleast=1920x1080" \
-        -o "$response_tmp"; then
+        -o "$response_tmp" &
+    wait "$!" || status=$?
+    trap - TERM INT HUP
+    if ((status != 0)); then
         rm -rf -- "$preview_tmp"
         rm -f -- "$response_tmp" "$output_tmp"
         notify "Wallhaven search failed"

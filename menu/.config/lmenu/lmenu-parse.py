@@ -225,15 +225,15 @@ def answer_package_guards(
         completed = subprocess.run(
             ["pacman", "-Qq"],
             stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             timeout=3,
         )
-    except (OSError, subprocess.SubprocessError):
+        if completed.returncode != 0:
+            return
+        installed = set(completed.stdout.decode().splitlines())
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return
-    if completed.returncode != 0:
-        return
-    installed = set(completed.stdout.splitlines())
     for expression, name in package_guards.items():
         for key in users.pop(expression):
             results[key] = name in installed
