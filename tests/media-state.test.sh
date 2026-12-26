@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # MediaState must choose its player from list and playback-state changes (also
-# for non-active players), without a polling timer. Runs MediaStateSmoke.qml
+# for non-active players), without a polling timer, and a debounced seek must
+# reach only the player and track it was aimed at. Runs MediaStateSmoke.qml
 # against fake QML players.
 set -euo pipefail
 

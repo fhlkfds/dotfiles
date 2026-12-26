@@ -636,7 +636,9 @@ printf '%s\n' "$*" >>"$PACMAN_STUB_LOG"
 case $1 in
   -Qq)
     [[ -z ${PACMAN_STUB_FAIL_QQ:-} ]] || exit 1
-    cat "$PACMAN_STUB_INVENTORY" ;;
+    [[ -z ${PACMAN_STUB_QQ_STDERR:-} ]] || printf 'warning \377\n' >&2
+    cat "$PACMAN_STUB_INVENTORY"
+    [[ -z ${PACMAN_STUB_QQ_BADOUT:-} ]] || printf 'bad\377\n' ;;
   -Q) grep -Fxq -- "$2" "$PACMAN_STUB_INVENTORY" ;;
   *) exit 0 ;;
 esac
@@ -693,6 +695,15 @@ for inventory in mixed all none; do
     $([[ $inventory == none ]] || printf p.a3) ]] ||
     fail "$inventory: a shared package guard did not tick its row"
 done
+
+# A malformed diagnostic is ignored; a malformed inventory falls back per guard.
+noisy=$(PACMAN_STUB_QQ_STDERR=1 dump_packages "$pkg_dir/menu.jsonc" "$pkg_dir/mixed")
+[[ $(calls '^-Qq$') == 1 && $(calls '^-Q lib32-glibc$') == 0 ]] ||
+  fail 'a malformed pacman diagnostic stopped the shared inventory'
+[[ $(row_ids "$noisy") == 'p p.a p.a2 p.a3 p.c p.and' ]] || fail 'a malformed diagnostic changed the rows'
+garbled=$(PACMAN_STUB_QQ_BADOUT=1 dump_packages "$pkg_dir/menu.jsonc" "$pkg_dir/mixed")
+[[ $(calls '^-Q lib32-glibc$') == 1 ]] || fail 'a malformed inventory did not fall back'
+[[ $(row_ids "$garbled") == 'p p.a p.a2 p.a3 p.c p.and' ]] || fail 'a malformed inventory changed the rows'
 
 # No pacman at all: nothing is installed, and the dump still renders.
 missing=$(dump_packages "$pkg_dir/menu.jsonc" "$pkg_dir/all" "$pkg_dir/min")

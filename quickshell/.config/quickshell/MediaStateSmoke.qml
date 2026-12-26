@@ -39,6 +39,7 @@ Scope {
       property bool shuffle: false
       property real volume: 1
       property int loopState: MprisLoopState.None
+      signal trackChanged()
     }
   }
 
@@ -132,6 +133,74 @@ Scope {
     onTriggered: {
       smoke.check("an idle second does no work", smoke.refreshes === baseline)
       smoke.check("no position timers while the panel is closed", !MediaState.timelineShown)
+      smoke.startSeekChecks()
+    }
+  }
+
+  // A seek is debounced, so the player or track can change before it is sent.
+  property var alpha: null
+  property var beta: null
+  function startSeekChecks() {
+    alpha = make("alpha", MprisPlaybackState.Playing)
+    beta = make("beta", MprisPlaybackState.Paused)
+    beta.length = 1000
+    MediaState.playersOverride = [alpha, beta]
+    MediaState.seekToFraction(0.5)
+    check("a seek moves the handle at once", MediaState.effectivePosition === 50)
+    beta.playbackState = MprisPlaybackState.Playing
+    check("another player takes over before the seek is sent", activeName() === "beta")
+    seekAfterPlayerChange.start()
+  }
+
+  Timer {
+    id: seekAfterPlayerChange
+    interval: 200
+    onTriggered: {
+      smoke.check("a queued seek never reaches the player that took over", smoke.beta.position === 0)
+      smoke.check("a queued seek is dropped when the player changes", smoke.alpha.position === 0)
+      MediaState.playersOverride = [smoke.alpha]
+      MediaState.seekToFraction(0.5)
+      smoke.alpha.trackChanged()
+      smoke.alpha.length = 300
+      seekAfterTrackChange.start()
+    }
+  }
+
+  Timer {
+    id: seekAfterTrackChange
+    interval: 200
+    onTriggered: {
+      smoke.check("a queued seek is dropped when the track changes", smoke.alpha.position === 0)
+      // alpha -> beta -> alpha, with alpha changing track while beta is active.
+      MediaState.playersOverride = [smoke.alpha, smoke.beta]
+      smoke.beta.playbackState = MprisPlaybackState.Paused
+      smoke.alpha.playbackState = MprisPlaybackState.Playing
+      MediaState.seekToFraction(0.5)
+      smoke.beta.playbackState = MprisPlaybackState.Playing
+      smoke.alpha.trackChanged()
+      smoke.beta.playbackState = MprisPlaybackState.Paused
+      smoke.check("the first player is active again", smoke.activeName() === "alpha")
+      seekAfterBounce.start()
+    }
+  }
+
+  Timer {
+    id: seekAfterBounce
+    interval: 200
+    onTriggered: {
+      smoke.check("a queued seek is dropped when the player switches away and back",
+                  smoke.alpha.position === 0 && smoke.beta.position === 0)
+      MediaState.seekToFraction(0.25)
+      smoke.beta.playbackState = MprisPlaybackState.Stopped
+      seekLands.start()
+    }
+  }
+
+  Timer {
+    id: seekLands
+    interval: 200
+    onTriggered: {
+      smoke.check("a seek lands despite another player's state change", smoke.alpha.position === 75)
       console.log(smoke.failures === 0 ? "ok: media state smoke" : "FAIL: media state smoke")
       Qt.quit()
     }

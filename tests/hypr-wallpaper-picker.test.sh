@@ -32,6 +32,15 @@ assert_missing() {
     [[ ! -e "$1" ]] || fail "$1 should not exist"
 }
 
+# The picker also runs as a CLI here; this stub keeps its notices off the desktop.
+mkdir "$test_root/stub-bin"
+cat > "$test_root/stub-bin/notify-send" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> '$test_root/notifications'
+STUB
+chmod +x "$test_root/stub-bin/notify-send"
+PATH="$test_root/stub-bin:$PATH"
+
 default_wallpaper_dir="$test_root/Pictures/Wallpapers"
 mkdir -p "$default_wallpaper_dir"
 printf fixture > "$default_wallpaper_dir/default.png"
@@ -39,10 +48,6 @@ env -u HYPR_WALLPAPER_DIR HOME="$test_root" "$picker" index > "$test_root/defaul
 jq -e --arg path "$default_wallpaper_dir/default.png" \
     '.items[] | select(.path == $path)' "$test_root/default-index.json" >/dev/null || \
     fail "default wallpaper directory was not ~/Pictures/Wallpapers"
-
-notify-send() {
-    printf '%s\n' "$*" >> "$test_root/notifications"
-}
 
 wallpaper_dir="$test_root/wallpapers"
 runtime_dir="$test_root/runtime"
@@ -118,20 +123,27 @@ curl() {
             fi
             ;;
         throttle)
+            # Like real curl: the first request for an id in $throttle_reply gets
+            # that reply. With --retry, curl waits it out itself and reports only
+            # the retry's 200.
             if [[ "$*" == *api/v1/search* ]]; then
                 cp "$test_root/fanout.json" "$output"
             else
-                local id="${output##*/}"
+                local id="${output##*/}" reply=""
                 id="${id%.part}"
                 printf '%s\n' "$id" >> "$test_root/thumb-requests"
                 mkdir "$test_root/active/$id"
                 printf '%s\n' "$(find "$test_root/active" -mindepth 1 | wc -l)" >> "$test_root/active-counts"
-                if [[ "$id" == i02 ]]; then
-                    command sleep 0.03
+                if [[ "$(grep -cx -- "$id" "$test_root/thumb-requests")" == 1 ]]; then
+                    case " $throttle_reply " in *" $id="*) reply="${throttle_reply#*"$id"=}"; reply="${reply%% *}" ;; esac
+                fi
+                if [[ -n "$reply" && "$*" != *--retry* ]]; then
+                    command sleep 0.1
                     rmdir "$test_root/active/$id"
-                    printf 429
+                    printf '%s' "${reply/:/ }"
                     return 22
                 fi
+                [[ -z "$reply" ]] || command sleep 0.5
                 command sleep 0.15
                 rmdir "$test_root/active/$id"
                 cp "$test_root/preview.jpg" "$output"
@@ -255,6 +267,7 @@ wallpaper_dir="$test_root/empty-dir"
 reset_scans
 HYPR_WALLPAPER_DIR="$wallpaper_dir" "$picker" index > "$test_root/empty-cli-index.json"
 assert_eq '{"items":[]}' "$(<"$test_root/empty-cli-index.json")"
+assert_eq 1 "$(count_empty_notices)"
 
 # Search page 1 scans the folder once and notices an empty one; page 2 and
 # later never scan, notice nothing and return only the Wallhaven items.
@@ -379,17 +392,46 @@ run_fanout 50
 assert_eq 6 "$(peak_transfers)"
 assert_eq "$fanout_ids" "$(jq -r '[.items[].id] | join(" ")' "$test_root/fanout-results.json")"
 
-# HTTP 429: transfers already running finish, the downloads not yet started go
-# one at a time, and nothing from curl's status reporting reaches stdout.
+# HTTP 429 is seen on the first attempt: transfers already running finish, the
+# throttled one waits out Retry-After and retries, nothing new starts before it
+# is done, and the rest go one at a time. Nothing from curl's status reporting
+# reaches stdout.
+sleep() { printf '%s\n' "$*" >> "$test_root/sleeps"; }
+: > "$test_root/sleeps"
+throttle_reply="i02=429:7"
 run_fanout 6 throttle
-assert_eq 12 "$(wc -l < "$test_root/thumb-requests")"
-assert_eq 6 "$(head -n 6 "$test_root/active-counts" | sort -n | tail -1)"
+assert_eq 7 "$(<"$test_root/sleeps")"
+assert_eq 13 "$(wc -l < "$test_root/thumb-requests")"
+assert_eq i02 "$(sed -n 7p "$test_root/thumb-requests")"
+assert_eq 6 "$(head -n 7 "$test_root/active-counts" | sort -n | tail -1)"
 assert_eq "$(printf '1\n%.0s' {1..6})" "$(tail -n 6 "$test_root/active-counts")"
-assert_eq "i01 i03 i04 i05 i06 i07 i08 i09 i10 i11 i12 i03" \
+assert_eq "i01 i02 i03 i04 i05 i06 i07 i08 i09 i10 i11 i12 i03" \
     "$(jq -r '[.items[].id] | join(" ")' "$test_root/fanout-results.json")"
 jq -e . "$test_root/fanout-results.json" >/dev/null || fail "429 handling polluted stdout"
-assert_eq 11 "$(find "$runtime_dir/previews" -type f | wc -l)"
-[[ ! -e "$runtime_dir/previews/.throttled" ]] || fail "the throttle marker was left in the previews"
+assert_eq 12 "$(find "$runtime_dir/previews" -type f | wc -l)"
+
+# A transient failure (503) is retried after a backoff and slows nothing down.
+: > "$test_root/sleeps"
+throttle_reply="i04=503"
+run_fanout 6 throttle
+assert_eq 1 "$(<"$test_root/sleeps")"
+assert_eq 2 "$(grep -cx i04 "$test_root/thumb-requests")"
+(($(tail -n 6 "$test_root/active-counts" | sort -n | tail -1) > 1)) || \
+    fail "a 503 serialized the remaining previews"
+assert_eq "i01 i02 i03 i04 i05 i06 i07 i08 i09 i10 i11 i12 i03" \
+    "$(jq -r '[.items[].id] | join(" ")' "$test_root/fanout-results.json")"
+
+# A Retry-After longer than the picker will wait stops new requests: only the
+# transfers already running finish, and the throttled one is not retried.
+: > "$test_root/sleeps"
+throttle_reply="i02=429:60"
+run_fanout 6 throttle
+assert_eq "" "$(<"$test_root/sleeps")"
+assert_eq "i01 i02 i03 i04 i05 i06" "$(sort "$test_root/thumb-requests" | xargs)"
+assert_eq "i01 i03 i04 i05 i06 i03" "$(jq -r '[.items[].id] | join(" ")' "$test_root/fanout-results.json")"
+assert_eq "i01.jpg i03.jpg i04.jpg i05.jpg i06.jpg" "$(cd "$runtime_dir/previews" && echo *)"
+[[ -z "$(find "$runtime_dir/previews" -name '.*' -type f)" ]] || fail "a throttle marker was left in the previews"
+unset -f sleep
 # A different failure (404) does not slow the rest down.
 run_fanout 6
 assert_eq 6 "$(peak_transfers)"
@@ -427,7 +469,7 @@ for argument in "$@"; do
     [[ "$previous" == -o ]] && output="$argument"
     previous="$argument"
 done
-if [[ "$*" == *api/v1/search* ]]; then
+if [[ "$*" == *api/v1/search* && -z "${CANCEL_TEST_HANG_API:-}" ]]; then
     cp "$CANCEL_TEST_API" "$output"
 else
     printf '%s\n' "$$" >> "$CANCEL_TEST_PIDS"
@@ -435,7 +477,6 @@ else
 fi
 STUB
 printf '#!/usr/bin/env bash\nprintf "104.21.4.33  STREAM %%s\\n" "$2"\n' > "$test_root/cancel-bin/getent"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$test_root/cancel-bin/notify-send"
 chmod +x "$test_root/cancel-bin/"*
 : > "$test_root/cancel-pids"
 mkdir -p "$test_root/cancel-runtime/previews" "$test_root/cancel-runtime/previews.unrelated"
@@ -443,30 +484,35 @@ printf old > "$test_root/cancel-runtime/previews/old.jpg"
 for unrelated in response.unrelated output.unrelated search.unrelated notes.txt; do
     printf keep > "$test_root/cancel-runtime/$unrelated"
 done
-CANCEL_TEST_API="$test_root/fanout.json" CANCEL_TEST_PIDS="$test_root/cancel-pids" \
-    HYPR_WALLPAPER_DIR="$wallpaper_dir" HYPR_WALLPAPER_RUNTIME_DIR="$test_root/cancel-runtime" \
-    PATH="$test_root/cancel-bin:$PATH" "$picker" search lake 1 > /dev/null 2>&1 &
-searcher=$!
-for _ in {1..100}; do
-    (($(wc -l < "$test_root/cancel-pids") >= 6)) && break
-    command sleep 0.05
-done
-assert_eq 6 "$(wc -l < "$test_root/cancel-pids")"
-kill -TERM "$searcher"
-status=0
-wait "$searcher" || status=$?
-assert_eq 143 "$status"
-while read -r worker; do
-    for _ in {1..40}; do
-        kill -0 "$worker" 2>/dev/null || break
+# cancel_search <transfers>: starts a CLI search, sends TERM once that many
+# transfers are in flight, and checks that every one is gone when it exits and
+# only the search's own files went with it.
+cancel_search() {
+    local searcher status=0 worker
+    : > "$test_root/cancel-pids"
+    CANCEL_TEST_API="$test_root/fanout.json" CANCEL_TEST_PIDS="$test_root/cancel-pids" \
+        HYPR_WALLPAPER_DIR="$wallpaper_dir" HYPR_WALLPAPER_RUNTIME_DIR="$test_root/cancel-runtime" \
+        PATH="$test_root/cancel-bin:$PATH" "$picker" search lake 1 > /dev/null 2>&1 &
+    searcher=$!
+    for _ in {1..100}; do
+        (($(wc -l < "$test_root/cancel-pids") >= $1)) && break
         command sleep 0.05
     done
-    ! kill -0 "$worker" 2>/dev/null || fail "transfer $worker outlived the cancelled search"
-done < "$test_root/cancel-pids"
-assert_eq 6 "$(wc -l < "$test_root/cancel-pids")"
-assert_eq "notes.txt output.unrelated previews previews.unrelated response.unrelated search.unrelated" \
-    "$(cd "$test_root/cancel-runtime" && echo *)"
-assert_eq old.jpg "$(cd "$test_root/cancel-runtime/previews" && echo *)"
+    assert_eq "$1" "$(wc -l < "$test_root/cancel-pids")"
+    kill -TERM "$searcher"
+    wait "$searcher" || status=$?
+    assert_eq 143 "$status"
+    while read -r worker; do
+        ! kill -0 "$worker" 2>/dev/null || fail "transfer $worker outlived the cancelled search"
+    done < "$test_root/cancel-pids"
+    assert_eq "$1" "$(wc -l < "$test_root/cancel-pids")"
+    assert_eq "notes.txt output.unrelated previews previews.unrelated response.unrelated search.unrelated" \
+        "$(cd "$test_root/cancel-runtime" && echo *)"
+    assert_eq old.jpg "$(cd "$test_root/cancel-runtime/previews" && echo *)"
+}
+cancel_search 6
+# The same holds while the search request itself is in flight.
+CANCEL_TEST_HANG_API=1 cancel_search 1
 
 
 # Cancelling signals only workers that are still running, never ones already
@@ -503,18 +549,24 @@ curl() {
 }
 download_previews "$2" "$3" ids
 SCRIPT
-jq -n '{data: [range(1; 7) | {id: ("i0" + tostring), thumbs: {large: "https://th.wallhaven.cc/x.jpg"}}]}' \
-    > "$test_root/reap.json"
-mkdir "$test_root/reap-previews"
-status=0
-REAP_LOG="$test_root/reap.log" HYPR_WALLPAPER_PREVIEW_JOBS=2 \
-    bash "$test_root/reap.sh" "$picker" "$test_root/reap.json" "$test_root/reap-previews" || status=$?
-assert_eq 143 "$status"
-assert_missing "$test_root/reap-previews"
-grep -Fq alive "$test_root/reap.log" || fail "cancelling signalled no running worker"
-if grep -Fq gone "$test_root/reap.log"; then
-    fail "cancelling signalled a worker that was already reaped"
-fi
+# Two cases: TERM while waiting for a free slot (six previews, two at a time),
+# and TERM while the final three drain.
+for reap_case in 6:2 3:3; do
+    jq -n --argjson n "${reap_case%:*}" \
+        '{data: [range(1; $n + 1) | {id: ("i0" + tostring), thumbs: {large: "https://th.wallhaven.cc/x.jpg"}}]}' \
+        > "$test_root/reap.json"
+    mkdir "$test_root/reap-previews"
+    : > "$test_root/reap.log"
+    status=0
+    REAP_LOG="$test_root/reap.log" HYPR_WALLPAPER_PREVIEW_JOBS="${reap_case#*:}" \
+        bash "$test_root/reap.sh" "$picker" "$test_root/reap.json" "$test_root/reap-previews" || status=$?
+    assert_eq 143 "$status"
+    assert_missing "$test_root/reap-previews"
+    grep -Fq alive "$test_root/reap.log" || fail "cancelling signalled no running worker ($reap_case)"
+    if grep -Fq gone "$test_root/reap.log"; then
+        fail "cancelling signalled a worker that was already reaped ($reap_case)"
+    fi
+done
 
 magick_ok=1
 magick() { ((magick_ok == 1)); }
