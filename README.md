@@ -1095,7 +1095,14 @@ focused monitor.
 | `Super+Alt+,` | invoke/focus newest card |
 | `Super+Shift+Alt+,` | replay the newest 10 history entries |
 
-The bindings call `notificationctl`; they contain no notification logic.
+The four keys that act on cards (`Super+,`, `Super+Shift+,`, `Super+Alt+,` and
+`Super+Shift+Alt+,`) are Hyprland global shortcuts (`quickshell:notification-*`,
+declared in `NotificationShortcuts.qml`). Hyprland hands the press to the
+running shell, which calls the same service function the IPC handler calls, so
+no helper process starts on the key. With no shell running the keys do nothing,
+as `notificationctl` did. `Super+D` still goes through `desktop-mode`. The
+commands below stay for scripts, `lmenu` and fixtures, and reach the same
+functions over IPC.
 
 ```bash
 notificationctl dismiss-one
@@ -1188,6 +1195,7 @@ notify-send -u low "Low urgency" "At least five seconds"
 notify-send -u critical "Critical" "Dismiss explicitly"
 
 # Headless QML and unit checks from the repository root
+bash tests/notification-shortcuts.test.sh
 QT_QPA_PLATFORM=offscreen quickshell -p quickshell/.config/quickshell/NotificationSmoke.qml
 python3 -m unittest discover -s quickshell/.config/quickshell/notifications/tests -p 'test_*.py'
 node quickshell/.config/quickshell/notifications/tests/notification_logic.test.js

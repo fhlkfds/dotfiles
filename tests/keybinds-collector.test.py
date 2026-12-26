@@ -57,6 +57,35 @@ def main() -> None:
     print(f"ok: identical priority ladders rank all {len(set(descriptions))} "
           "repository descriptions")
 
+    # The four notification keys go to the resident shell as global shortcuts.
+    # The palette label and its place in the ranking must not move, and the
+    # replayed global dispatch is what `hyprctl eval` re-runs from the palette.
+    notification_keys = {
+        "dismiss newest notification": "notification-dismiss-one",
+        "dismiss all notifications": "notification-dismiss-all",
+        "invoke newest notification": "notification-invoke-latest",
+        "notification history": "notification-history",
+    }
+    replayed = collector_globals["replay"](None, HYPR / "conf/keybindings.lua", HYPR)
+    by_label = {row.get("description"): row for row in replayed}
+    for description, shortcut in notification_keys.items():
+        row = by_label[description]
+        assert row["dispatcher"] == "lua" and \
+            row["arg"] == f'hl.dsp.global("quickshell:{shortcut}")', (description, row)
+    ranks = [rank(description) for description in notification_keys]
+    assert ranks == sorted(ranks) and len(set(ranks)) == 4 and 999 not in ranks, ranks
+    keyless_notification = [
+        {"modmask": row["modmask"], "key": "", "keycode": 0, "description": description,
+         "dispatcher": "__lua", "arg": str(900 + index), "mouse": False}
+        for index, (description, row) in enumerate(
+            (d, by_label[d]) for d in notification_keys)]
+    reconciled = collector_globals["reconcile"](keyless_notification, replayed)
+    assert [(row["description"], row["dispatcher"], row["arg"]) for row in reconciled
+            if row["description"] in notification_keys] == [
+        (description, "lua", f'hl.dsp.global("quickshell:{shortcut}")')
+        for description, shortcut in notification_keys.items()], reconciled
+    print("ok: notification keys replay as global shortcuts with unchanged labels and ranks")
+
     lua_activation = re.search(
         r'else if \(r\.dispatcher === "lua"\) \{\s*'
         r'actionProc\.command = \["hyprctl", "([^"]+)", r\.arg\]', qml)
