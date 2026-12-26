@@ -10,9 +10,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,17 +41,75 @@ def commands(root=ROOT):
     return sorted(found, key=lambda command: command[-1] != SLOW_FIRST)
 
 
-def run(root, scratch, index, command):
+class Active:
+    """The running test process groups, so Ctrl+C can end them.
+
+    Each test leads its own session and process group, so a terminal Ctrl+C does
+    not reach it and descendants stay in the group. spawn() and stop() share one
+    lock: a test either starts before the stop and is killed, or never starts.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.procs = set()
+        self.stopping = False
+
+    def spawn(self, command, **options):
+        with self.lock:
+            if self.stopping:
+                return None
+            proc = subprocess.Popen(command, start_new_session=True, **options)
+            self.procs.add(proc)
+            return proc
+
+    def finished(self, proc):
+        with self.lock:
+            self.procs.discard(proc)
+
+    def stop(self, grace=2.0):
+        """Ask every running group to end, then kill whatever ignores that."""
+        with self.lock:
+            self.stopping = True
+            procs = list(self.procs)
+        signal_groups(procs, signal.SIGTERM)
+        deadline = time.monotonic() + grace
+        for proc in procs:
+            try:
+                proc.wait(max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                pass
+        # Even when the leader has exited, a descendant may still hold the group.
+        signal_groups(procs, signal.SIGKILL)
+
+
+def signal_groups(procs, sig):
+    for proc in procs:
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            pass
+
+
+def run(root, scratch, index, command, active):
     """Run one command with its own TMPDIR and XDG_RUNTIME_DIR (short paths: socket limit)."""
     home = scratch / str(index)
     (home / 'tmp').mkdir(parents=True)
     (home / 'run').mkdir(mode=0o700)
     env = dict(os.environ, LC_ALL='C.UTF-8', TMPDIR=str(home / 'tmp'), XDG_RUNTIME_DIR=str(home / 'run'))
     started = time.monotonic()
+    output_path = home / 'output.txt'
     try:
-        done = subprocess.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL, text=True,
-                              errors='replace', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        status, output = done.returncode, done.stdout
+        # A file, not a pipe: a descendant that escaped the group cannot hold it open.
+        with output_path.open('w') as sink:
+            proc = active.spawn(command, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                stdout=sink, stderr=subprocess.STDOUT)
+            if proc is None:
+                return command, 130, '', 0.0
+            try:
+                status = proc.wait()
+            finally:
+                active.finished(proc)
+        output = output_path.read_text(errors='replace')
     except OSError as error:
         status, output = 127, f'cannot start: {error}\n'
     return command, status, output, time.monotonic() - started
@@ -84,23 +144,30 @@ def main(root=ROOT, tests=None):
     github = os.environ.get('GITHUB_ACTIONS') == 'true'
     tests = commands(root) if tests is None else tests
     started, skipped, failed = time.monotonic(), [], []
+    active, interrupted = Active(), False
     with tempfile.TemporaryDirectory(prefix='ra.') as scratch_dir:
         scratch = Path(scratch_dir)
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
-            try:
-                for future in as_completed([pool.submit(run, root, scratch, i, c) for i, c in enumerate(tests)]):
-                    command, status, output, seconds = future.result()
-                    label = ' '.join(command)
-                    skips = [line for line in output.splitlines() if line.startswith('skip:') or 'skipped=' in line]
-                    blocked = [s for s in skips if strict and not ALLOWED_SKIPS.search(s)]
-                    skipped += [(label, s, s in blocked) for s in skips]
-                    bad = status != 0 or bool(blocked)
-                    if bad:
-                        failed.append(label)
-                    show(label, bad, output, seconds, github)
-            except KeyboardInterrupt:  # a terminal's Ctrl+C also reaches the running tests
-                pool.shutdown(wait=False, cancel_futures=True)
-                return 130
+        pool = ThreadPoolExecutor(max_workers=jobs)
+        try:
+            futures = [pool.submit(run, root, scratch, i, c, active) for i, c in enumerate(tests)]
+            for future in as_completed(futures):
+                command, status, output, seconds = future.result()
+                label = ' '.join(command)
+                skips = [line for line in output.splitlines() if line.startswith('skip:') or 'skipped=' in line]
+                blocked = [s for s in skips if strict and not ALLOWED_SKIPS.search(s)]
+                skipped += [(label, s, s in blocked) for s in skips]
+                bad = status != 0 or bool(blocked)
+                if bad:
+                    failed.append(label)
+                show(label, bad, output, seconds, github)
+        except KeyboardInterrupt:  # a terminal's Ctrl+C: end running tests, drop queued ones
+            interrupted = True
+            active.stop()
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+    if interrupted:
+        say('run-all: interrupted; running tests were stopped')
+        return 130
     if skipped:
         say('\nSkipped:')
         for label, line, not_allowed in skipped:

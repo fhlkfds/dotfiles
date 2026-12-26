@@ -5,9 +5,13 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from unittest import mock
 import io
+import json
 import os
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +19,22 @@ spec = spec_from_file_location('run_all', ROOT / 'tests/run_all.py')
 run_all = module_from_spec(spec)
 spec.loader.exec_module(run_all)
 CLEAN = dict.fromkeys(('RUN_ALL_STRICT', 'RUN_ALL_JOBS', 'GITHUB_ACTIONS'), '')
+# Runs the engine in its own process, so a test can send SIGINT to the runner alone.
+DRIVER = '''import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('run_all', sys.argv[3])
+run_all = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(run_all)
+sys.exit(run_all.main(Path(sys.argv[1]), json.loads(sys.argv[2])))
+'''
+
+
+def alive(pid):
+    try:
+        with open(f'/proc/{pid}/stat') as stat:
+            return stat.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    except FileNotFoundError:
+        return False
 
 
 class RunAllTests(unittest.TestCase):
@@ -67,6 +87,44 @@ exit 1
         self.assertEqual(status, 0, out)
         self.assertEqual(len({l for l in out.splitlines() if l.startswith('dirs ')}), 2)
         self.assertIn('::group::bash one.sh', out)
+
+    def test_ctrl_c_ends_running_groups_cancels_queued_tests_and_cleans_up(self):
+        # hold.sh ignores INT and TERM and leaves a descendant in its process group.
+        # With one job, queued.sh must never start once the runner is interrupted.
+        hold = self.script('hold.sh', f'''trap '' INT TERM
+sleep 20 &
+echo $! > "{self.root}/child.pid.tmp" && mv "{self.root}/child.pid.tmp" "{self.root}/child.pid"
+wait
+''')
+        queued = self.script('queued.sh', f'touch "{self.root}/queued-started"\n')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        env = {**os.environ, **CLEAN, 'RUN_ALL_JOBS': '1', 'TMPDIR': str(tmp)}
+        runner = subprocess.Popen([sys.executable, '-c', DRIVER, str(self.root), json.dumps([hold, queued]),
+                                   str(ROOT / 'tests/run_all.py')],
+                                  env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(lambda: runner.poll() is None and runner.kill())
+        child_pid = self.root / 'child.pid'
+        deadline = time.monotonic() + 10
+        while not child_pid.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(child_pid.exists(), 'the held test never started')
+        pid = int(child_pid.read_text())
+
+        started = time.monotonic()
+        runner.send_signal(signal.SIGINT)
+        out, _ = runner.communicate(timeout=15)
+        elapsed = time.monotonic() - started
+
+        self.assertEqual(runner.returncode, 130, out)
+        self.assertLess(elapsed, 6, f'runner took {elapsed:.1f}s to stop')
+        # SIGKILL is immediate, but allow a short bounded wait for the kernel to reap it.
+        deadline = time.monotonic() + 2
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(alive(pid), 'descendant of the interrupted test is still running')
+        self.assertFalse((self.root / 'queued-started').exists(), 'queued test started after Ctrl+C')
+        self.assertEqual(list(tmp.glob('ra.*')), [], 'scratch directory was not cleaned up')
 
     def test_bash_launches_the_runner_and_rejects_bad_job_counts(self):
         done = subprocess.run(['bash', 'tests/run-all'], cwd=ROOT, capture_output=True, text=True,
