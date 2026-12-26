@@ -22,24 +22,107 @@ wallhaven_dns_blocked() {
     return 1
 }
 
+# Prints the local index as JSON. Names are read NUL-separated into an array, so
+# any filename (newlines, quotes) survives, and the array length is the one
+# signal for "nothing found": an empty folder prints the empty index without
+# starting jq, and a populated one costs a single jq run.
 list_wallpapers() {
-    local json
-    json="$(find -L "$wallpaper_dir" -type f \( -iname '*.jpg' -o -iname '*.png' \) \
-        -print0 2>/dev/null | sort -z -f | jq -Rs '
-          split("\u0000") | map(select(length > 0)) |
-          {items: map({
-            kind: "local",
-            slug: ., path: ., wallpaper: .,
-            name: (split("/")[-1])
-          })}')" || return 1
-    [[ "$(jq '.items | length' <<< "$json")" != 0 ]] || \
+    local -a files=()
+    mapfile -d '' -t files < <(find -L "$wallpaper_dir" -type f \
+        \( -iname '*.jpg' -o -iname '*.png' \) -print0 2>/dev/null | sort -z -f)
+    if ((${#files[@]} == 0)); then
         notify "No JPG or PNG wallpapers found"
-    printf '%s\n' "$json"
+        printf '%s\n' '{"items":[]}'
+        return 0
+    fi
+    printf '%s\0' "${files[@]}" | jq -Rs '
+      split("\u0000") | map(select(length > 0)) |
+      {items: map({
+        kind: "local",
+        slug: ., path: ., wallpaper: .,
+        name: (split("/")[-1])
+      })}'
+}
+
+# Fetches one preview into <dir>/<id>.jpg, or leaves nothing behind. It writes
+# <id>.part first, so only a complete, non-empty download ever carries the final
+# name. curl's status code goes to a private <id>.code file, never to stdout; a
+# 429 leaves <dir>/.throttled for the scheduler. TERM stops its curl too, so a
+# cancelled search leaves no transfer running.
+fetch_preview() {
+    local id="$1" thumbnail="$2" dir="$3" curl_pid=""
+    trap 'kill "${curl_pid:-}" 2>/dev/null; rm -f -- "$dir/$id.part" "$dir/$id.code"; exit 143' TERM HUP
+    curl -fsSL --proto '=https' --proto-redir '=https' \
+        --connect-timeout 5 --max-time 30 --retry 2 \
+        --write-out '%{http_code}' -o "$dir/$id.part" "$thumbnail" > "$dir/$id.code" &
+    curl_pid=$!
+    if wait "$curl_pid" && [[ -s "$dir/$id.part" ]]; then
+        mv -f -- "$dir/$id.part" "$dir/$id.jpg"
+    else
+        rm -f -- "$dir/$id.part"
+    fi
+    [[ "$(<"$dir/$id.code")" == 429 ]] && : > "$dir/.throttled"
+    rm -f -- "$dir/$id.code"
+    return 0
+}
+
+# Downloads the previews listed in a validated response, at most
+# HYPR_WALLPAPER_PREVIEW_JOBS at a time (default and ceiling 6) and one transfer
+# per unique id. Once any transfer is answered with HTTP 429, the downloads not
+# yet started run one at a time. Fills the array named by $3 with the ids that
+# arrived, in API order. Every worker is reaped before this returns. A TERM, HUP
+# or INT stops the live workers and removes the preview directory and any extra
+# paths given after $3, then exits, leaving every other file alone.
+download_previews() {
+    local response="$1" dir="$2" jobs="${HYPR_WALLPAPER_PREVIEW_JOBS:-6}"
+    local -n arrived="$3"
+    local -a scratch=("$dir" "${@:4}") order=() live=()
+    local -A seen=()
+    local rows id thumbnail finished i
+    [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || jobs=6
+    ((jobs <= 6)) || jobs=6
+    arrived=()
+
+    # Read the rows first: no process substitution is left among the children
+    # that wait -n could report instead of a worker.
+    rows="$(jq -r '.data[] | [.id, .thumbs.large] | @tsv' "$response")" || return 1
+
+    # live holds only workers that have not been reaped, so the handler never
+    # signals a pid that is already gone (and could be reused).
+    trap 'kill "${live[@]}" 2>/dev/null; wait "${live[@]}" 2>/dev/null
+        rm -rf -- "${scratch[@]}"; exit 143' TERM INT HUP
+    while IFS=$'\t' read -r id thumbnail; do
+        [[ -n "$id" && -z "${seen[$id]:-}" ]] || continue
+        seen[$id]=1
+        order+=("$id")
+        [[ ! -e "$dir/.throttled" ]] || jobs=1
+        while ((${#live[@]} >= jobs)); do
+            finished=""
+            wait -n -p finished 2>/dev/null || true
+            [[ -n "${finished:-}" ]] || break
+            for i in "${!live[@]}"; do
+                [[ "${live[i]}" == "$finished" ]] && unset "live[$i]"
+            done
+            live=("${live[@]}")
+            [[ ! -e "$dir/.throttled" ]] || jobs=1
+        done
+        fetch_preview "$id" "$thumbnail" "$dir" &
+        live+=("$!")
+    done <<< "$rows"
+    wait "${live[@]}" 2>/dev/null || true
+    live=()
+    trap - TERM INT HUP
+
+    rm -f -- "$dir/.throttled"
+    for id in "${order[@]}"; do
+        [[ -s "$dir/$id.jpg" ]] && arrived+=("$id")
+    done
+    return 0
 }
 
 search_wallhaven() {
+    # Optional paths after $2 are removed too if the search is cancelled.
     local query="$1" page="$2" response_tmp preview_tmp output_tmp ids_json
-    local id thumbnail
     local -a downloaded=()
 
     [[ -n "${query//[[:space:]]/}" && "$page" =~ ^[1-9][0-9]*$ ]] || {
@@ -98,16 +181,7 @@ search_wallhaven() {
         return 1
     fi
 
-    while IFS=$'\t' read -r id thumbnail; do
-        [[ -n "$id" ]] || continue
-        if curl -fsSL --proto '=https' --proto-redir '=https' \
-            --connect-timeout 5 --max-time 30 --retry 2 -o "$preview_tmp/$id.jpg" "$thumbnail" && \
-            [[ -s "$preview_tmp/$id.jpg" ]]; then
-            downloaded+=("$id")
-        else
-            rm -f -- "$preview_tmp/$id.jpg"
-        fi
-    done < <(jq -r '.data[] | [.id, .thumbs.large] | @tsv' "$response_tmp")
+    download_previews "$response_tmp" "$preview_tmp" downloaded "$response_tmp" "$output_tmp" "${@:3}"
 
     if ((${#downloaded[@]} == 0)); then
         rm -rf -- "$preview_tmp"
@@ -148,15 +222,34 @@ search_wallhaven() {
 }
 
 search_wallpapers() {
-    local query="$1" page="$2" local_json wallhaven_json
+    local query="$1" page="$2" local_json wallhaven_out status
 
-    local_json="$(list_wallpapers)" || return 1
-    wallhaven_json="$(search_wallhaven "$query" "$page")" || return 1
+    # Only page 1 merges local matches, so later pages skip the folder scan (and
+    # its empty-folder notice). A malformed page fails in search_wallhaven.
+    if [[ "$page" == 1 ]]; then
+        local_json="$(list_wallpapers)" || return 1
+    else
+        local_json='{"items":[]}'
+    fi
+    # Not a command substitution: a signal must reach this shell, not a subshell,
+    # so cancelling the search can stop the preview workers.
+    mkdir -p "$runtime_dir"
+    wallhaven_out="$(mktemp "$runtime_dir/search.XXXXXX")" || return 1
+    search_wallhaven "$query" "$page" "$wallhaven_out" > "$wallhaven_out"
+    status=$?
+    if ((status != 0)); then
+        rm -f -- "$wallhaven_out"
+        return 1
+    fi
 
-    jq -n --arg query "$query" --argjson page "$page" \
-        --argjson local "$local_json" --argjson wallhaven "$wallhaven_json" '
+    # Neither index goes through argv, where one argument is capped near 128 KiB
+    # (a few thousand local files overrun it): the local index arrives on stdin
+    # and the Wallhaven page is read from its file.
+    jq --arg query "$query" --argjson page "$page" \
+        --slurpfile wallhaven "$wallhaven_out" '
+      . as $local |
       ($query | ascii_downcase) as $needle |
-      $wallhaven |
+      $wallhaven[0] |
       .items = (
         (if $page == 1 then
           [$local.items[] |
@@ -164,7 +257,10 @@ search_wallpapers() {
         else
           []
         end) + .items
-      )'
+      )' <<< "$local_json"
+    status=$?
+    rm -f -- "$wallhaven_out"
+    return "$status"
 }
 
 download_wallhaven() {

@@ -192,6 +192,53 @@ def normalise(value: str) -> str:
 # Guards
 
 
+# The exact positive package guard the menu writes many times over.  A package
+# name is lowercase alphanumerics and @ . _ + -, and never starts with - or .,
+# so a name can never read as a pacman option.
+PACKAGE_GUARD = re.compile(
+    r"pacman -Q ([a-z0-9@_+][a-z0-9@._+-]*) >/dev/null 2>&1"
+)
+# Below this many package guards one `pacman -Qq` saves nothing.
+PACKAGE_BATCH_MIN = 2
+
+
+def answer_package_guards(
+    users: dict[str, list[tuple[str, str]]],
+    results: dict[tuple[str, str], bool],
+) -> None:
+    """Answer the exact `pacman -Q <name>` guards from one `pacman -Qq`.
+
+    Each guard otherwise spawns its own pacman and opens the package database
+    again.  The inventory is read fresh on every call, so a package installed
+    between two dumps is seen by the next.  Answered guards leave ``users``;
+    anything else, and every guard when the inventory cannot be read, stays
+    for the per-guard bash run, so a failure here changes nothing.
+    """
+    package_guards = {
+        expression: match[1]
+        for expression in users
+        if (match := PACKAGE_GUARD.fullmatch(expression))
+    }
+    if len(package_guards) < PACKAGE_BATCH_MIN:
+        return
+    try:
+        completed = subprocess.run(
+            ["pacman", "-Qq"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    if completed.returncode != 0:
+        return
+    installed = set(completed.stdout.splitlines())
+    for expression, name in package_guards.items():
+        for key in users.pop(expression):
+            results[key] = name in installed
+
+
 def evaluate_guards(requests: list[tuple[str, str, str]]) -> dict[tuple[str, str], bool]:
     """requests is a list of (id, kind, expression); kind is w, c or d.
 
@@ -210,6 +257,9 @@ def evaluate_guards(requests: list[tuple[str, str, str]]) -> dict[tuple[str, str
     users: dict[str, list[tuple[str, str]]] = {}
     for entry_id, kind, expression in requests:
         users.setdefault(expression, []).append((entry_id, kind))
+    answer_package_guards(users, results)
+    if not users:
+        return results
     expressions = list(users)
     script = ["#!/usr/bin/env bash\n"]
     for index, expression in enumerate(expressions):

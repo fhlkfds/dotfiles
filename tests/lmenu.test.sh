@@ -624,4 +624,105 @@ grep -Pq 'Live captions\t✓' <<<"$(captions_rows)" ||
 )
 printf 'ok: live captions menu follows install and daemon state\n'
 
+# Package guards: the exact positive `pacman -Q <name>` checks share one
+# `pacman -Qq`; every other guard still runs as written, and any failure of the
+# inventory falls back to the per-guard checks with the same answers.
+(
+pkg_dir="$test_root/pkg"
+mkdir -p "$pkg_dir/bin" "$pkg_dir/min"
+cat >"$pkg_dir/bin/pacman" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$PACMAN_STUB_LOG"
+case $1 in
+  -Qq)
+    [[ -z ${PACMAN_STUB_FAIL_QQ:-} ]] || exit 1
+    cat "$PACMAN_STUB_INVENTORY" ;;
+  -Q) grep -Fxq -- "$2" "$PACMAN_STUB_INVENTORY" ;;
+  *) exit 0 ;;
+esac
+SH
+chmod +x "$pkg_dir/bin/pacman"
+for tool in bash python3; do ln -s "$(command -v "$tool")" "$pkg_dir/min/$tool"; done
+cat >"$pkg_dir/menu.jsonc" <<'JSON'
+[
+  { "id": "p", "label": "Packages" },
+  { "id": "p.a", "label": "A", "when": "pacman -Q pkg-a >/dev/null 2>&1", "action": "true" },
+  { "id": "p.a2", "label": "A again", "when": "pacman -Q pkg-a >/dev/null 2>&1", "action": "true" },
+  { "id": "p.a3", "label": "A ticked", "checked": "pacman -Q pkg-a >/dev/null 2>&1", "action": "true" },
+  { "id": "p.b", "label": "B", "when": "pacman -Q lib32-glibc >/dev/null 2>&1", "action": "true" },
+  { "id": "p.c", "label": "C", "when": "pacman -Q gtk2+ >/dev/null 2>&1", "action": "true" },
+  { "id": "p.d", "label": "D", "when": "pacman -Q python-a.b >/dev/null 2>&1", "action": "true" },
+  { "id": "p.opt", "label": "Option", "when": "pacman -Q --help >/dev/null 2>&1", "action": "true" },
+  { "id": "p.and", "label": "And", "when": "pacman -Q pkg-a >/dev/null 2>&1 && true", "action": "true" },
+  { "id": "p.neg", "label": "Neg", "when": "! pacman -Q pkg-a >/dev/null 2>&1", "action": "true" },
+  { "id": "p.orphans", "label": "Orphans", "when": "[[ -n $(pacman -Qtdq 2>/dev/null) ]]", "action": "true" }
+]
+JSON
+dump_packages() { # <menu> <inventory> [PATH] -> dump JSON on stdout, calls in $pkg_dir/log
+  : >"$pkg_dir/log"
+  PACMAN_STUB_LOG="$pkg_dir/log" PACMAN_STUB_INVENTORY="$2" PATH="${3:-$pkg_dir/bin:$PATH}" \
+    LMENU_MENU="$1" LMENU_EXTENSIONS=/nonexistent python3 "$parser" dump
+}
+row_ids() { jq -r '[.entries[].id] | join(" ")' <<<"$1"; }
+calls() { grep -c "$1" "$pkg_dir/log" || true; }
+
+printf 'pkg-a\ngtk2+\nunrelated\n' >"$pkg_dir/mixed"
+printf 'pkg-a\nlib32-glibc\ngtk2+\npython-a.b\n' >"$pkg_dir/all"
+: >"$pkg_dir/none"
+for inventory in mixed all none; do
+  batched=$(dump_packages "$pkg_dir/menu.jsonc" "$pkg_dir/$inventory")
+  [[ $(calls '^-Qq$') == 1 ]] || fail "$inventory: package guards did not share one pacman -Qq"
+  for name in lib32-glibc 'gtk2+' python-a.b; do
+    [[ $(calls "^-Q ${name//+/\\+}\$") == 0 ]] ||
+      fail "$inventory: $name still ran its own pacman -Q"
+  done
+  # Arbitrary guards are untouched: one run each, written as before.
+  [[ $(calls '^-Q pkg-a$') == 2 && $(calls '^-Q --help$') == 1 && $(calls '^-Qtdq$') == 1 ]] ||
+    fail "$inventory: arbitrary guards were batched or dropped"
+  fallback=$(PACMAN_STUB_FAIL_QQ=1 dump_packages "$pkg_dir/menu.jsonc" "$pkg_dir/$inventory")
+  [[ $(calls '^-Q lib32-glibc$') == 1 ]] || fail "$inventory: a failed inventory did not fall back"
+  [[ $batched == "$fallback" ]] || fail "$inventory: batched and per-guard dumps differ"
+  case $inventory in
+    mixed) want='p p.a p.a2 p.a3 p.c p.and' ;;
+    all) want='p p.a p.a2 p.a3 p.b p.c p.d p.and' ;;
+    none) want='p p.a3 p.neg' ;;
+  esac
+  [[ $(row_ids "$batched") == "$want" ]] ||
+    fail "$inventory: visible rows were [$(row_ids "$batched")], want [$want]"
+  [[ $(jq -r '[.entries[] | select(.checked) | .id] | join(" ")' <<<"$batched") == \
+    $([[ $inventory == none ]] || printf p.a3) ]] ||
+    fail "$inventory: a shared package guard did not tick its row"
+done
+
+# No pacman at all: nothing is installed, and the dump still renders.
+missing=$(dump_packages "$pkg_dir/menu.jsonc" "$pkg_dir/all" "$pkg_dir/min")
+[[ $(row_ids "$missing") == 'p p.a3 p.neg' ]] || fail 'missing pacman did not read as nothing installed'
+
+# One package guard saves nothing, so it keeps its own check.
+cat >"$pkg_dir/single.jsonc" <<'JSON'
+[
+  { "id": "s", "label": "Single" },
+  { "id": "s.a", "label": "A", "when": "pacman -Q pkg-a >/dev/null 2>&1", "action": "true" }
+]
+JSON
+single=$(dump_packages "$pkg_dir/single.jsonc" "$pkg_dir/all")
+[[ $(calls '^-Qq$') == 0 && $(calls '^-Q pkg-a$') == 1 ]] || fail 'a lone package guard was batched'
+[[ $(row_ids "$single") == 's s.a' ]] || fail 'a lone package guard changed its row'
+
+# Many guards, still one inventory call.
+{
+  printf '[{ "id": "m", "label": "Many" }'
+  for i in $(seq 1 40); do
+    printf ',\n  { "id": "m.p%s", "label": "P%s", "when": "pacman -Q pkg-%s >/dev/null 2>&1", "action": "true" }' "$i" "$i" "$i"
+  done
+  printf '\n]\n'
+} >"$pkg_dir/many.jsonc"
+seq 1 2 40 | sed 's/^/pkg-/' >"$pkg_dir/odd"
+many=$(dump_packages "$pkg_dir/many.jsonc" "$pkg_dir/odd")
+[[ $(wc -l <"$pkg_dir/log") == 1 && $(calls '^-Qq$') == 1 ]] ||
+  fail "40 package guards made $(wc -l <"$pkg_dir/log") pacman calls, not 1"
+[[ $(jq '.entries | length' <<<"$many") == 21 ]] || fail '40 package guards showed the wrong rows'
+)
+printf 'ok: package guards share one pacman inventory and fall back safely\n'
+
 printf 'ok\n'
