@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -79,10 +80,17 @@ def expand_labels() -> list[tuple[int, str]]:
 STUB_PRELUDE = '#!/bin/bash\n[[ -n ${STUB_LOG:-} ]] && printf "%s %s %s %s\\n" "${0##*/}" "$$" "$PPID" "$*" >>"$STUB_LOG"\n'
 STUBS = {
     "pkill": "exit 0\n",
-    "magick": 'for a; do last=$a; done; : >>"$last"; exit 0\n',
+    # The cover refresh checks that the files it builds are not empty, so the stand-in writes bytes.
+    "magick": 'for a; do last=$a; done; printf PNG >"$last"; exit 0\n',
     "curl": r"""
 out=; url=
-while (($#)); do case $1 in -o|-so) out=$2; shift 2;; http*) url=$1; shift;; *) shift;; esac; done
+while (($#)); do case $1 in
+  -o|-so|-fso) out=$2; shift 2;;
+  --url) url=$2; shift 2;;
+  --connect-timeout|--max-time|--proto|--proto-redir) shift 2;;
+  http*) url=$1; shift;;
+  *) shift;;
+esac; done
 [[ ${CURL_MODE:-ok} == offline ]] && { echo "curl: (6) Could not resolve host" >&2; exit 6; }
 case $url in
   *ipinfo.io*) printf '%s' "${CURL_LOCATION_JSON:-{\"city\":\"Springfield\",\"country\":\"US\"\}}";;
@@ -123,7 +131,7 @@ class Fixture:
         # `sh` as bash, the way Arch ships /bin/sh.
         (root / "sh").mkdir()
         (root / "sh/sh").symlink_to(shutil.which("bash") or "/usr/bin/bash")
-        for tool in ("bash", "jq", "dirname", "mkdir", "rm", "sleep"):
+        for tool in ("bash", "jq", "dirname", "mkdir", "mv", "rm", "sleep"):
             found = shutil.which(tool)
             assert found, f"{tool} is required by this test"
             (self.bin / tool).symlink_to(found)
@@ -132,20 +140,30 @@ class Fixture:
         for name, body in STUBS.items():
             self.write_stub(name, body)
         # Logging passthroughs: they record the call, then run the real tool.
-        self.write_stub("stat", f'exec {real["stat"]} "$@"\n')
-        self.write_stub("cat", f'exec {real["cat"]} "$@"\n')
-        self.write_stub("grep", f'exec {real["grep"]} "$@"\n')
+        self.write_stub("stat", f'exec {shlex.quote(real["stat"])} "$@"\n')
+        self.write_stub("cat", f'exec {shlex.quote(real["cat"])} "$@"\n')
+        self.write_stub("grep", f'exec {shlex.quote(real["grep"])} "$@"\n')
         self.write_stub(
             "date",
-            f'[[ -n ${{FIXTURE_EPOCH:-}} ]] && exec {real["date"]} -d "@$FIXTURE_EPOCH" "$@"\nexec {real["date"]} "$@"\n',
+            f'[[ -n ${{FIXTURE_EPOCH:-}} ]] && exec {shlex.quote(real["date"])} -d "@$FIXTURE_EPOCH" "$@"\nexec {shlex.quote(real["date"])} "$@"\n',
         )
         # Scripts under test, copied so their fixed paths can point into the scratch tree.
         target = self.home / ".config/hyprlock/scripts"
         target.mkdir(parents=True)
         for name in ("playerctlock.sh", "battery.sh", "weather.sh", "location.sh"):
             shutil.copy2(SCRIPTS / name, target / name)
-        self.redirect(target / "playerctlock.sh", r"^(THUMB(?:_BLURRED)?=)/tmp/", rf"\g<1>{root}/", 2)
-        self.redirect(target / "battery.sh", r"/sys/class/power_supply/", f"{root}/power_supply/", 2)
+        # Cover art. Builds with HYDE_MPRIS_THUMB take it from the environment; older ones hard-code
+        # /tmp/hyde-mpris, so rewrite those two assignments (the count guards against drift).
+        self.thumb_env = "HYDE_MPRIS_THUMB" in (target / "playerctlock.sh").read_text()
+        if not self.thumb_env:
+            self.redirect(
+                target / "playerctlock.sh", r"^(THUMB(?:_BLURRED)?=)/tmp/(\S*)$",
+                lambda m: m.group(1) + shlex.quote(f"{root}/{m.group(2)}"), 2,
+            )
+        self.redirect(
+            target / "battery.sh", r"/sys/class/power_supply/(BAT0/\w+)",
+            lambda m: shlex.quote(f"{root}/power_supply/{m.group(1)}"), 2,
+        )
         self.set_battery(77, "Discharging")
 
     def write_stub(self, name: str, body: str) -> None:
@@ -154,7 +172,7 @@ class Fixture:
         path.chmod(0o755)
 
     @staticmethod
-    def redirect(path: Path, pattern: str, replacement: str, expected: int) -> None:
+    def redirect(path: Path, pattern: str, replacement, expected: int) -> None:
         """Point a script's fixed absolute paths at the scratch tree; the count guards against drift."""
         text, count = re.subn(pattern, replacement, path.read_text(), flags=re.M)
         assert count == expected, f"{path.name}: expected {expected} path rewrites, got {count}"
@@ -168,20 +186,30 @@ class Fixture:
             (self.power / "status").write_text(f"{status}\n")
 
     def env(self, **extra: str) -> dict[str, str]:
+        # The layout writes $HOME unquoted, so a scratch path with spaces would split. HOME is "." and
+        # every run starts in the scratch home, so the commands stay exactly as the layout spells them.
         base = {
             "PATH": str(self.bin),
-            "HOME": str(self.home),
+            "HOME": ".",
             "LC_ALL": "C",
             "TZ": "UTC",
             "STUB_LOG": str(self.log),
         }
+        if self.thumb_env:
+            base["HYDE_MPRIS_THUMB"] = str(self.root / "hyde-mpris")
         base.update(extra)
         return base
+
+    def popen(self, argv: list[str], **extra: str) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            argv, env=self.env(**extra), cwd=self.home, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        )
 
     def run(self, command: str, **extra: str) -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(
             [str(self.root / "sh/sh"), "-c", command],
             env=self.env(**extra),
+            cwd=self.home,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=30,
@@ -251,10 +279,7 @@ def main() -> int:
         check("date labels follow TZ", new.stdout == old.stdout == b"<span>12</span>\n", f"{new.stdout!r} {old.stdout!r}")
 
         fx.reset_log()
-        proc = subprocess.Popen(
-            [str(fx.root / "sh/sh"), "-c", commands[HOUR]],
-            env=fx.env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        )
+        proc = fx.popen([str(fx.root / "sh/sh"), "-c", commands[HOUR]])
         proc.communicate()
         logged = fx.calls("date")
         check("hour label runs date in the shell's own process", len(logged) == 1 and logged[0][1] == str(proc.pid), f"{logged} pid={proc.pid}")
@@ -299,10 +324,7 @@ def main() -> int:
             new, old = both(fx, index, commands[index], **{enable: "1"})
             check(f"{name} label serves a fresh cache without curl or date", new.stdout == old.stdout == fresh.encode() and not fx.calls("curl") and not fx.calls("date"), f"{new.stdout!r} {fx.calls('curl')} {fx.calls('date')}")
             fx.reset_log()
-            proc = subprocess.Popen(
-                [str(fx.root / "sh/sh"), "-c", commands[index]],
-                env=fx.env(**{enable: "1"}), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            )
+            proc = fx.popen([str(fx.root / "sh/sh"), "-c", commands[index]], **{enable: "1"})
             proc.communicate()
             statted = fx.calls("stat")
             check(f"{name} label runs its script in the shell's own process", len(statted) == 1 and statted[0][2] == str(proc.pid), f"{statted} pid={proc.pid}")
@@ -376,9 +398,7 @@ def main() -> int:
         script = str(fx.home / ".config/hyprlock/scripts/playerctlock.sh")
         for option in ("--source", "--title", "--artist", "--status"):
             fx.reset_log()
-            proc = subprocess.Popen(
-                [script, option], env=fx.env(PLAYERCTL_MODE="playing"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            )
+            proc = fx.popen([script, option], PLAYERCTL_MODE="playing")
             proc.communicate()
             # The background cover fetch uses `-p spotify`; the label's own queries must be one fork from the script.
             queries = [row for row in fx.calls("playerctl") if not row[3].startswith("-p ")]
