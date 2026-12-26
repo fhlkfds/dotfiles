@@ -43,7 +43,7 @@ cp "$state_qml" "$work/KeybindsState.qml"
 cp "$fixtures/keybinds-refresh/KeybindsRefreshSmoke.qml" "$work/"
 printf 'singleton KeybindsState 1.0 KeybindsState.qml\n' > "$work/qmldir"
 mkdir -p "$work/modules"
-cp -r "$fixtures/qml-fake-quickshell/Quickshell" "$work/modules/"
+cp -R "$fixtures/qml-fake-quickshell/Quickshell" "$work/modules/"
 
 log="$work/smoke.log"
 status=0
