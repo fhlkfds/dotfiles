@@ -82,7 +82,7 @@ QtObject {
 QML
 printf 'singleton WallpaperState 1.0 WallpaperState.qml\nsingleton Fake 1.0 Fake.qml\n' > "$h/qmldir"
 cp "$shell_dir/WallpaperState.qml" "$h/"
-cp -r "$shell_dir/wallpaper" "$h/"
+cp -R "$shell_dir/wallpaper" "$h/"
 
 # Real picker output, legacy and new, for a library full of awkward names.
 lib="$test_root/lib"
