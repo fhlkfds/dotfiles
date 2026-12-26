@@ -180,6 +180,135 @@ upower_enumerations=$(grep -c '^upower -e$' "$BLUETOOTH_CALLS" || true)
 [[ "$upower_enumerations" -le 1 ]] \
   || fail "upower was enumerated $upower_enumerations times in one status run"
 
+# --- no helper processes ------------------------------------------------------
+
+# Status runs every 1-2 seconds, so parsing must stay inside the shell: shims
+# for the usual text tools record any call. A warm run may start only the
+# bluetoothctl/upower probes and jq; a cold run may also create the cache.
+mkdir -p "$test_root/spy"
+for tool in sed grep awk cat tr cut head tail sort uniq rm mkdir mv; do
+  real=$(command -v "$tool") || continue
+  # shellcheck disable=SC2016 # the shim body is written out verbatim
+  printf '#!/bin/sh\nprintf "%%s\\n" "%s" >> "$HELPER_CALLS"\nexec "%s" "$@"\n' "$tool" "$real" \
+    > "$test_root/spy/$tool"
+  chmod +x "$test_root/spy/$tool"
+done
+export HELPER_CALLS="$test_root/helper-calls"
+
+: > "$HELPER_CALLS"
+PATH="$test_root/spy:$test_root/bin:$PATH" "$backend" status >/dev/null
+[[ ! -s "$HELPER_CALLS" ]] \
+  || fail "a warm status run started helper processes: $(sort "$HELPER_CALLS" | uniq -c | tr '\n' ' ')"
+
+rm -rf -- "$XDG_CACHE_HOME"
+: > "$HELPER_CALLS"
+PATH="$test_root/spy:$test_root/bin:$PATH" "$backend" status >/dev/null
+unexpected=$(grep -vxE 'mkdir|mv' "$HELPER_CALLS" || true)
+[[ -z "$unexpected" ]] || fail "a cold status run started helper processes: $unexpected"
+: > "$BLUETOOTH_CALLS"
+
+# --- malformed and unusual fields --------------------------------------------
+
+edge_bin="$test_root/edge/bin"
+mkdir -p "$edge_bin"
+cat > "$edge_bin/bluetoothctl" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$BLUETOOTH_CALLS"
+case "$*" in
+  show) printf 'Controller AA:BB:CC:DD:EE:FF\n\tPowered: yes\n\tDiscovering: yes\n' ;;
+  devices)
+    printf '%s\n' \
+      'Invalid argument Foo' \
+      '  Device 11:22:33:44:55:99 indented junk' \
+      'Device not-a-mac nope' \
+      'Device 11:22:33:44:55:01 Spaced Icon' \
+      'Device 11:22:33:44:55:02 Late Icon' \
+      'Device 11:22:33:44:55:03 Out Of Range' \
+      'Device 11:22:33:44:55:04 Windows Line Endings' \
+      'Device 11:22:33:44:55:05 No Icon' \
+      'Device 11:22:33:44:55:06 Info Fails' \
+      'Device aa:bb:cc:dd:ee:01 First Case' \
+      'Device AA:BB:CC:DD:EE:01 Second Case' \
+      'Device 11:22:33:44:55:07'
+    # A name with invalid UTF-8 must not hide the device (grep once dropped it).
+    printf 'Device 11:22:33:44:55:08 Bad\377name\n'
+    ;;
+  'devices Paired'|'devices Trusted'|'devices Connected')
+    printf '%s\n' \
+      'Device 11:22:33:44:55:01 Spaced Icon' \
+      'Device 11:22:33:44:55:02 Late Icon' \
+      'Device 11:22:33:44:55:03 Out Of Range' \
+      'Device 11:22:33:44:55:04 Windows Line Endings' \
+      'Device 11:22:33:44:55:05 No Icon' \
+      'Device 11:22:33:44:55:06 Info Fails'
+    ;;
+  'info 11:22:33:44:55:01')
+    printf '\tIcon:    audio-card   \n\tIcon: ignored\n\tTrusted:  no  \n\tBattery Percentage: 0x32 (50)\n\tBattery Percentage: 0x10 (16)\n' ;;
+  'info 11:22:33:44:55:02')
+    printf '\tIcon:\n\tIcon:   \n\tIcon: late-icon\n\tBattery Percentage: 0x\n\tBattery Percentage: 0x1F (31)\n' ;;
+  'info 11:22:33:44:55:03')
+    printf '\tBattery Percentage: 0x65 (101)\n\tIcon: out-of-range\n' ;;
+  'info 11:22:33:44:55:04')
+    printf '\tIcon: crlf\r\n\tTrusted: yes\r\n\tBattery Percentage: 0x41 (65)\r\n' ;;
+  'info 11:22:33:44:55:05')
+    printf '\tName: bare\n\tNotIcon: nope\n' ;;
+  'info 11:22:33:44:55:06') exit 1 ;;
+esac
+exit 0
+SH
+chmod +x "$edge_bin/bluetoothctl"
+edge=$(XDG_CACHE_HOME="$test_root/edge/cache" PATH="$edge_bin:$PATH" "$backend" status)
+jq -e '
+  .scanning and (.devices | length == 9) and
+  ([.devices[].address] | unique | length == 9) and
+  (.devices[0] | .icon == "audio-card" and .battery == 50 and (.trusted | not)) and
+  (.devices[1] | .icon == "late-icon" and .battery == 31) and
+  (.devices[2] | .icon == "out-of-range" and .battery == null) and
+  (.devices[3] | .icon == "crlf" and .battery == 65 and .trusted) and
+  (.devices[4] | .icon == "" and .battery == null) and
+  (.devices[5] | .icon == "" and .battery == null and .connected) and
+  (.devices[6] | .address == "AA:BB:CC:DD:EE:01" and .name == "First Case") and
+  (.devices[7] | .address == "11:22:33:44:55:07" and .name == "11:22:33:44:55:07") and
+  (.devices[8] | .address == "11:22:33:44:55:08" and (.name | startswith("Bad")))
+' <<< "$edge" >/dev/null || { printf '%s\n' "$edge" >&2; fail 'malformed fields were not handled as before'; }
+
+# --- upower enumeration -------------------------------------------------------
+
+# Two connected devices with no native battery must share one `upower -e`.
+upower_bin="$test_root/upower/bin"
+mkdir -p "$upower_bin"
+cat > "$upower_bin/bluetoothctl" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  show) printf 'Controller AA:BB:CC:DD:EE:FF\n\tPowered: yes\n' ;;
+  devices|'devices Paired'|'devices Connected'|'devices Trusted')
+    printf 'Device 11:22:33:44:55:01 One\nDevice 11:22:33:44:55:02 Two\nDevice 11:22:33:44:55:03 Three\n' ;;
+  'info '*) printf '\tIcon: input-mouse\n' ;;
+esac
+exit 0
+SH
+cat > "$upower_bin/upower" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "upower $*" >> "$BLUETOOTH_CALLS"
+case "$*" in
+  -e)
+    printf '%s\n' /org/freedesktop/UPower/devices/m_dev_11_22_33_44_55_01 \
+      /org/freedesktop/UPower/devices/m_dev_11_22_33_44_55_02 ;;
+  *dev_11_22_33_44_55_01) printf '  percentage:          71%%\n' ;;
+  *dev_11_22_33_44_55_02) printf '  percentage:          38.5%%\n' ;;
+esac
+SH
+chmod +x "$upower_bin/bluetoothctl" "$upower_bin/upower"
+: > "$BLUETOOTH_CALLS"
+shared=$(XDG_CACHE_HOME="$test_root/upower/cache" PATH="$upower_bin:$PATH" "$backend" status)
+jq -e '
+  (.devices[0].battery == 71) and (.devices[1].battery == 38) and (.devices[2].battery == null)
+' <<< "$shared" >/dev/null || fail 'upower batteries were not read for every connected device'
+shared_enumerations=$(grep -c '^upower -e$' "$BLUETOOTH_CALLS" || true)
+[[ "$shared_enumerations" -eq 1 ]] \
+  || fail "upower was enumerated $shared_enumerations times for three connected devices"
+: > "$BLUETOOTH_CALLS"
+
 # --- degraded adapters --------------------------------------------------------
 
 unavailable=$(BLUETOOTH_FIXTURE_MODE=no-controller run_backend status)
@@ -191,6 +320,34 @@ jq -e '
 old_bluez=$(BLUETOOTH_FIXTURE_MODE=old-bluez run_backend status)
 jq -e '(.devices | length == 3) and .devices[0].trusted' <<< "$old_bluez" >/dev/null \
   || fail 'an unsupported "devices Trusted" filter was not ignored'
+
+# A flag whose value sits on the next line is not set (the regexes once spanned
+# line breaks): only `Powered: yes` / `Discovering: yes` on one line count.
+flag_bin="$test_root/flags/bin"
+mkdir -p "$flag_bin"
+cat > "$flag_bin/bluetoothctl" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  show) printf '%b' "$FLAG_SHOW" ;;
+esac
+exit 0
+SH
+chmod +x "$flag_bin/bluetoothctl"
+flags() {
+  FLAG_SHOW="$1" XDG_CACHE_HOME="$test_root/flags/cache" PATH="$flag_bin:$PATH" "$backend" status
+}
+split=$(flags 'Controller AA:BB:CC:DD:EE:FF\n\tPowered:\n\tyes\n\tDiscovering:\n yes\n')
+jq -e '.available and (.powered | not) and (.scanning | not)' <<< "$split" >/dev/null \
+  || fail 'a flag value on the next line was read as set'
+split=$(flags 'Controller AA:BB:CC:DD:EE:FF\n\tPowered: \n\n\tyes\n\tDiscovering:\n\n yes\n')
+jq -e '(.powered | not) and (.scanning | not)' <<< "$split" >/dev/null \
+  || fail 'a flag value after a blank line was read as set'
+same=$(flags 'Controller AA:BB:CC:DD:EE:FF\n  Powered:   yes\n\tDiscovering: yes\r\n')
+jq -e '.powered and .scanning' <<< "$same" >/dev/null \
+  || fail 'same-line Powered/Discovering flags were not read'
+off=$(flags 'Controller AA:BB:CC:DD:EE:FF\n\tPowered: no\n\tDiscovering: no\n')
+jq -e '(.powered | not) and (.scanning | not)' <<< "$off" >/dev/null \
+  || fail 'Powered/Discovering: no were read as set'
 
 # --- commands -----------------------------------------------------------------
 
