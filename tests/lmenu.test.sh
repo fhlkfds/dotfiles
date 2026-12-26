@@ -333,11 +333,9 @@ LMENU_MENU="$menu" LMENU_EXTENSIONS=/nonexistent LMENU_PARSER="$parser" \
 grep -q '›' "$test_root/toggle-suffix.out" &&
   fail 'leaf toggle rows were given chevrons'
 
-# Transcode moved to the Trigger root, so it must no longer sit under Capture.
-LMENU_MENU="$menu" LMENU_EXTENSIONS=/nonexistent python3 "$parser" rows trigger.capture \
-  >"$test_root/capture.out"
-grep -Fq 'trigger.capture.transcode' "$test_root/capture.out" &&
-  fail 'Transcode is still duplicated inside Capture'
+# Transcode sits at the Trigger root and dispatches its helper.
+[[ $(LMENU_MENU="$menu" LMENU_EXTENSIONS=/nonexistent python3 "$parser" resolve trigger trigger.transcode) == $'leaf\t~/.config/hypr/scripts/transcode-menu.sh' ]] ||
+  fail 'Transcode does not dispatch from the Trigger root'
 # The route is guarded by zbarimg. Supply the tool for this routing check so
 # an undeployed CI machine doesn't hide the row before it can be resolved.
 mkdir -p "$test_root/qr-bin"
@@ -361,7 +359,7 @@ lmenu_theme="$repo_root/rofi/.config/rofi/lmenu.rasi"
 if command -v rofi >/dev/null; then
   rofi -theme "$lmenu_theme" -dump-theme 2>/dev/null |
     sed -n '/^[[:space:]]*inputbar {/,/^[[:space:]]*}/p' |
-    grep -q '"prompt"' ||
+    grep '"prompt"' >/dev/null ||
     fail 'the inputbar has no prompt widget, so menu titles will not be shown'
 fi
 if command -v rofi >/dev/null; then

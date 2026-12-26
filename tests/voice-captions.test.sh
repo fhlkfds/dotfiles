@@ -39,7 +39,7 @@ export XDG_DATA_HOME=$HOME/decoy-data PYTHONDONTWRITEBYTECODE=1
 export VOICE_CAPTIONS_ENGINE=fake VOICE_CAPTIONS_RECORDER=$test_root/bin/recorder
 export RECORDER_LOG=$test_root/recorder.log
 export VOICE_CAPTIONS_HYPRCTL=$test_root/bin/hyprctl
-export HYPRCTL_LOG=$test_root/hyprctl.log REFUSE_AFTER=$test_root/refuse-after WTYPE_RAN=$test_root/wtype-ran
+export HYPRCTL_LOG=$test_root/hyprctl.log REFUSE_AFTER=$test_root/refuse-after REFUSE_KEY=$test_root/refuse-key WTYPE_RAN=$test_root/wtype-ran
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$test_root/bin"
 chmod 700 "$XDG_RUNTIME_DIR"
 fifo=$XDG_RUNTIME_DIR/voice-captions/control
@@ -50,17 +50,21 @@ events=$XDG_RUNTIME_DIR/voice-captions/events.sock
 # The compositor: hyprctl logs each batch and answers every command the way
 # Hyprland does. With a number in REFUSE_AFTER it takes that many keys of a
 # batch and refuses the rest, as Hyprland does for a key the last used
-# keyboard lacks; like the real hyprctl it exits 7 only when its answer starts
-# with an error. wtype must never run: held modifiers would turn its keys
-# into keybinds.
+# keyboard lacks; with a key name in REFUSE_KEY only batches sending that key
+# are refused. Both are read before the batch is logged, so a test that sees
+# the log line knows which answer the batch gets. Like the real hyprctl it
+# exits 7 only when its answer starts with an error. wtype must never run: held
+# modifiers would turn its keys into keybinds.
 cat >"$test_root/bin/hyprctl" <<'SH'
 #!/usr/bin/env bash
 if [[ $# != 2 || $1 != --batch ]]; then
   printf 'unexpected %s\n' "$*" >>"$HYPRCTL_LOG"
   exit 1
 fi
-printf '%s\n' "$2" >>"$HYPRCTL_LOG"
 take=$(cat "$REFUSE_AFTER" 2>/dev/null || echo -1)
+key=$(cat "$REFUSE_KEY" 2>/dev/null || true)
+if [[ -n $key && $2 != *"key = \"$key\""* ]]; then take=-1; fi
+printf '%s\n' "$2" >>"$HYPRCTL_LOG"
 IFS=';' read -ra commands <<<"$2"
 for i in "${!commands[@]}"; do
   ((i == 0)) || printf '\n\n\n'
@@ -289,9 +293,11 @@ report 180 idle
 # A refused erase is still answered, so Hyprvoice is not held up.
 report '190 listening alsa_input.test 0xaaa'
 first_words 4
+# Refuse only the erase: words the engine still types are not targeted.
+printf BackSpace >"$REFUSE_KEY"
 printf 0 >"$REFUSE_AFTER"
 stop_and_time 190
-rm -f -- "$REFUSE_AFTER"
+rm -f -- "$REFUSE_AFTER" "$REFUSE_KEY"
 report 190 idle
 grep -Eq '^voice-captions: Hyprland took 0 of [0-9]+ keys$' "$test_root/daemon.log" ||
   fail 'a refused erase was not logged'
@@ -316,13 +322,13 @@ awk -v a="${started/,/.}" -v b="${EPOCHREALTIME/,/.}" 'BEGIN { exit !(b - a < 1)
 report '250 listening alsa_input.test'
 third=$(recorder_pid 7)
 report 300 armed
-python3 "$vc" watch --until-phase armed --timeout 2 | grep -Fq '"id":"300"' || fail 'a newer id did not pre-empt'
+python3 "$vc" watch --until-phase armed --timeout 2 | grep -F '"id":"300"' >/dev/null || fail 'a newer id did not pre-empt'
 gone "$third" || fail 'the pre-empted recorder still runs'
 report 250 typing
 report '300 listening'
 report 'junk line'
 printf 'x%.0s' {1..5000} 1<>"$fifo"
-python3 "$vc" watch --until-phase armed --timeout 2 | grep -Fq '"id":"300","phase":"armed"' ||
+python3 "$vc" watch --until-phase armed --timeout 2 | grep -F '"id":"300","phase":"armed"' >/dev/null ||
   fail 'a stale, malformed or junk report changed the state'
 report 300 idle
 

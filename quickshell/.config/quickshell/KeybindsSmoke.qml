@@ -6,13 +6,6 @@ Scope {
   id: smoke
   property int failures: 0
 
-  // Compile the real panel without constructing its layer-shell window; this
-  // keeps the fixture headless while catching panel/type syntax regressions.
-  Component {
-    id: panelFactory
-    KeybindsPanel { ownerScreen: "smoke" }
-  }
-
   function check(name, condition) {
     if (condition)
       console.log("ok   " + name)
@@ -23,7 +16,16 @@ Scope {
   }
 
   Component.onCompleted: {
-    smoke.check("loads KeybindsPanel component", panelFactory.status === Component.Ready)
+    // The panel is a layer-shell window, which needs a desktop backend. Load it
+    // only there; the state checks below run everywhere.
+    if (Quickshell.env("QT_QPA_PLATFORM") === "offscreen") {
+      console.log("skip: Quickshell KeybindsPanel needs a desktop backend, not loaded offscreen")
+    } else {
+      const panel = Qt.createComponent("KeybindsPanel.qml")
+      smoke.check("loads KeybindsPanel component", panel.status === Component.Ready)
+      if (panel.status !== Component.Ready)
+        console.log(panel.errorString())
+    }
     KeybindsState.build([
       { modmask: 64, key: "Return", description: "terminal",
         dispatcher: "exec", arg: "kitty", mouse: false },
@@ -82,6 +84,6 @@ Scope {
     console.log(smoke.failures === 0
       ? "ok: KeybindsState fixture build and search"
       : "FAIL: " + smoke.failures + " assertion(s) failed")
-    Qt.quit()
+    Qt.callLater(Qt.quit)
   }
 }
