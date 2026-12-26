@@ -241,7 +241,7 @@ Singleton {
   }
   // The bar only needs connection type and Wi-Fi strength. While the panel is
   // closed, refresh when NetworkManager reports a change instead of running the
-  // nine-nmcli status script every five seconds; the slow poll only keeps the
+  // five-nmcli status script every five seconds; the slow poll only keeps the
   // signal-strength icon honest, which nmcli monitor does not report.
   Process {
     id: nmMonitor

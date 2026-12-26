@@ -82,16 +82,41 @@ active_wifi_iface() {
   done < <("$nmcli_command" -t -f DEVICE,TYPE,STATE device status 2>/dev/null)
 }
 
-# GENERAL.TYPE is the short name (`wifi`) on current NetworkManager and the
-# settings name (`802-11-wireless`) on older releases, so collapse both.
-device_type() {
-  local type
-  type=$("$nmcli_command" -g GENERAL.TYPE device show "$1" 2>/dev/null | head -n 1 || true)
-  case "$type" in
-    802-11-wireless) printf 'wifi\n' ;;
-    802-3-ethernet) printf 'ethernet\n' ;;
-    *) printf '%s\n' "$type" ;;
-  esac
+# One `device show` read for everything status needs about the active device.
+#
+# `-t` prints one `NAME:value` line per property, and indexed properties get a
+# suffix (`IP4.ADDRESS[1]`, `IP4.DNS[2]`), in the order NetworkManager lists
+# them. `--escape no` keeps `:` and `\` in a value (a profile called `Cafe:Net`)
+# raw, so the value is everything after the first colon and needs no unescaping.
+# Fields are matched by name, so the order nmcli prints them in does not matter.
+# Sets: dev_type dev_profile dev_ip dev_gateway dev_dns (newline separated).
+# Returns 1 when nmcli cannot show the device (it vanished, or nmcli failed).
+read_device() {
+  local iface=$1 out line key value
+  dev_type=""; dev_profile=""; dev_ip=""; dev_gateway=""; dev_dns=""
+  out=$("$nmcli_command" -t --escape no \
+    -f GENERAL.TYPE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS \
+    device show "$iface" 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    key=${line%%:*}
+    value=${line#*:}
+    case $key in
+      # GENERAL.TYPE is the short name (`wifi`) on current NetworkManager and
+      # the settings name (`802-11-wireless`) on older releases, so collapse both.
+      GENERAL.TYPE)
+        case $value in
+          802-11-wireless) dev_type=wifi ;;
+          802-3-ethernet) dev_type=ethernet ;;
+          *) dev_type=$value ;;
+        esac
+        ;;
+      GENERAL.CONNECTION) dev_profile=$value ;;
+      # The panel shows the first address and drops its prefix length.
+      IP4.ADDRESS\[*) [[ -n $dev_ip ]] || dev_ip=${value%%/*} ;;
+      IP4.GATEWAY) dev_gateway=$value ;;
+      IP4.DNS\[*) [[ -z $value ]] || dev_dns+=$value$'\n' ;;
+    esac
+  done <<<"$out"
 }
 
 active_profile() {
@@ -109,9 +134,12 @@ active_wifi_details() {
 }
 
 status() {
-  local wifi_enabled iface conn_type state profile ssid signal ip gateway method dns_json dns
+  local general wifi_enabled iface conn_type state profile ssid signal ip gateway method dns
+  # The first read doubles as the "is NetworkManager answering" check: when it
+  # is not, fail so the panel says so instead of showing a made-up disconnect.
+  general=$("$nmcli_command" -t -f WIFI general status 2>/dev/null) || die 'NetworkManager is unavailable'
   wifi_enabled=false
-  [[ $("$nmcli_command" -t -f WIFI general status 2>/dev/null | head -n 1) == enabled ]] && wifi_enabled=true
+  [[ ${general%%$'\n'*} == enabled ]] && wifi_enabled=true
   iface=$(active_iface || true)
   conn_type=none
   state=disconnected
@@ -121,26 +149,29 @@ status() {
   ip=""
   gateway=""
   method=""
-  if [[ -n $iface ]]; then
-    conn_type=$(device_type "$iface")
-    [[ -n $conn_type ]] || conn_type=none
+  dns=""
+  # No connected device, or it disappeared between the two reads: report a
+  # disconnected link instead of failing, so the panel can show it.
+  if [[ -n $iface ]] && read_device "$iface"; then
+    conn_type=${dev_type:-none}
     state=connected
-    profile=$(active_profile "$iface" || true)
-    ip=$("$nmcli_command" -g IP4.ADDRESS device show "$iface" 2>/dev/null | head -n 1 | sed 's#/.*##' || true)
-    gateway=$("$nmcli_command" -g IP4.GATEWAY device show "$iface" 2>/dev/null | head -n 1 || true)
+    [[ $dev_profile != -- ]] && profile=$dev_profile
+    ip=$dev_ip
+    gateway=$dev_gateway
+    dns=$dev_dns
     [[ -n $profile ]] && method=$("$nmcli_command" -g ipv4.method connection show "$profile" 2>/dev/null | head -n 1 || true)
     if [[ $conn_type == wifi ]]; then
       IFS=$'\t' read -r ssid signal < <(active_wifi_details "$iface")
     fi
+  else
+    iface=""
   fi
-  dns_json=$("$nmcli_command" -t -f IP4.DNS device show "$iface" 2>/dev/null |
-    sed -n 's/^IP4\.DNS\[[0-9][0-9]*\]://p' | jq -Rsc 'split("\n") | map(select(length > 0))' 2>/dev/null || printf '[]')
   jq -n \
     --arg type "$conn_type" --arg iface "$iface" --arg state "$state" \
     --arg profile "$profile" --arg ssid "$ssid" --arg ip "$ip" --arg gateway "$gateway" \
     --arg method "$method" --argjson signal "${signal:-0}" --argjson wifiEnabled "$wifi_enabled" \
-    --argjson dns "$dns_json" \
-    '{wifiEnabled:$wifiEnabled, connectionType:$type, interface:$iface, connectionState:$state, profile:$profile, ssid:$ssid, signal:$signal, ipv4:$ip, gateway:$gateway, dns:$dns, ipv4Method:$method}'
+    --arg dns "$dns" \
+    '{wifiEnabled:$wifiEnabled, connectionType:$type, interface:$iface, connectionState:$state, profile:$profile, ssid:$ssid, signal:$signal, ipv4:$ip, gateway:$gateway, dns:($dns | split("\n") | map(select(length > 0))), ipv4Method:$method}'
 }
 
 scan() {
