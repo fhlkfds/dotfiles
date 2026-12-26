@@ -44,19 +44,24 @@ if [[ ! -s "$index_file" ]]; then
   exit 1
 fi
 
-number=0
-while IFS= read -r -d '' path; do
-  number=$((number + 1))
-  display="$path"
-  if [[ "$path" == "$PICTURES_DIR"/* ]]; then
-    display="Pictures/${path#"$PICTURES_DIR"/}"
-  elif [[ "$path" == "$VIDEOS_DIR"/* ]]; then
-    display="Videos/${path#"$VIDEOS_DIR"/}"
-  fi
-  display=${display//$'\n'/\\n}
-  display=${display//$'\r'/\\r}
-  printf '%06d\t%s\n' "$number" "$display" >> "$menu_file"
-done < "$index_file"
+# One awk pass builds every row: the number is the row's place in $index_file,
+# and the folder prefix becomes Pictures/ or Videos/. The paths reach awk
+# through ENVIRON because -v would expand backslashes. A bash loop here took
+# ~0.5 s per 12,000 files.
+LC_ALL=C PDIR="$PICTURES_DIR/" VDIR="$VIDEOS_DIR/" awk '
+  BEGIN {
+    RS = "\0"
+    pdir = ENVIRON["PDIR"]; pl = length(pdir)
+    vdir = ENVIRON["VDIR"]; vl = length(vdir)
+  }
+  {
+    d = $0
+    if (substr(d, 1, pl) == pdir) d = "Pictures/" substr(d, pl + 1)
+    else if (substr(d, 1, vl) == vdir) d = "Videos/" substr(d, vl + 1)
+    gsub(/\n/, "\\n", d)
+    gsub(/\r/, "\\r", d)
+    printf "%06d\t%s\n", NR, d
+  }' "$index_file" > "$menu_file"
 
 selection=$(rofi -dmenu -i -matching fuzzy -sorting-method fzf \
   -p "Transcode" -mesg "Choose an image or video" -theme "$ROFI_THEME" \
@@ -66,20 +71,20 @@ selection=$(rofi -dmenu -i -matching fuzzy -sorting-method fzf \
 selected_number=${selection%%$'\t'*}
 [[ "$selected_number" =~ ^[0-9]{6}$ ]] || exit 0
 selected_index=$((10#$selected_number))
-selected_path=""
-number=0
-while IFS= read -r -d '' path; do
-  number=$((number + 1))
-  if (( number == selected_index )); then
-    selected_path="$path"
-    break
-  fi
-done < "$index_file"
+((selected_index >= 1)) || exit 0
+# Read only as far as the chosen row, without starting another process.
+mapfile -d '' -t -n "$selected_index" selected_paths < "$index_file"
+selected_path=${selected_paths[selected_index - 1]:-}
 [[ -n "$selected_path" ]] || exit 0
 
-mime=$(file -Lb --mime-type -- "$selected_path" 2>/dev/null || true)
 extension="${selected_path##*.}"
 extension="${extension,,}"
+# An image extension is an image whatever `file` says, so skip its ~4 ms.
+mime=""
+case "$extension" in
+  jpg|jpeg|png|webp|heic|heif|avif|tif|tiff|bmp) ;;
+  *) mime=$(file -Lb --mime-type -- "$selected_path" 2>/dev/null || true) ;;
+esac
 case "$mime:$extension" in
   image/*:*|*:jpg|*:jpeg|*:png|*:webp|*:heic|*:heif|*:avif|*:tif|*:tiff|*:bmp)
     format_items=$'jpg — transparency becomes white\npng — preserve transparency'
@@ -93,7 +98,7 @@ case "$mime:$extension" in
 esac
 
 format_choice=$(printf '%s\n' "$format_items" | rofi -dmenu -i -no-custom \
-  -p "Format" -mesg "$(basename -- "$selected_path")" -theme "$ROFI_THEME") || exit 0
+  -p "Format" -mesg "${selected_path##*/}" -theme "$ROFI_THEME") || exit 0
 [[ -n "$format_choice" ]] || exit 0
 output_format=${format_choice%% *}
 
