@@ -13,6 +13,7 @@ dry_run=0
 
 usage() {
   printf 'usage: %s [--dry-run] [menu|nightlight|dnd|stay-awake|screensaver|touchpad|suspend|bar|status]\n' "${0##*/}"
+  printf '       %s check <item> <on|off>  exit 0 when the item is in that state\n' "${0##*/}"
 }
 
 run() {
@@ -198,6 +199,17 @@ show_status() {
       bar: $bar}'
 }
 
+# Read-only: one probe instead of status's seven, for menu guards that ask a
+# single question. It answers exactly what `status | jq -e '.<item> == "<want>"'`
+# did, so it also fails (1) without jq, and an unknown item or state exits 2.
+check_state() {
+  local item=${1:-} want=${2:-} actual
+  [[ $want == on || $want == off ]] || { usage >&2; return 2; }
+  command -v jq >/dev/null 2>&1 || return 1
+  actual=$(state "$item") || return 2
+  [[ $actual == "$want" ]]
+}
+
 show_menu() {
   local choice options
   options=$(printf '%s\n' \
@@ -233,5 +245,6 @@ case ${1:-menu} in
   menu) show_menu ;;
   nightlight|dnd|stay-awake|screensaver|touchpad|suspend|bar) toggle_item "$1" ;;
   status) show_status ;;
+  check) shift; check_state "$@" ;;
   *) usage >&2; exit 2 ;;
 esac
