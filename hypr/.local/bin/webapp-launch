@@ -33,17 +33,9 @@ fi
 # PYTHON* variables. That is ~20 ms off every launch; the manager adds its own
 # directory to sys.path, which -I would otherwise drop.
 #
-# The manager is imported rather than run as a script so Python keeps its
-# compiled bytecode in __pycache__. A script is recompiled from source on every
-# run (the whole 600-line file, ~3.5 ms); a module is recompiled only when the
-# source changes. main() takes the same argv as `manager.py launch <id>`.
-#
 # On failure surface it where a user launching from a menu will actually see it:
 # a .desktop launcher has no terminal to print to.
-if ! err="$(python3 -I -S -c 'import sys
-sys.path.insert(0, sys.argv[1])
-import manager
-sys.exit(manager.main(["launch", sys.argv[2]]))' "${MANAGER%/*}" "$1" 2>&1)"; then
+if ! err="$(python3 -I -S "$MANAGER" launch "$1" 2>&1)"; then
   command -v notify-send >/dev/null 2>&1 \
     && notify-send -a "Web Apps" -u critical -h boolean:swaync-bypass-dnd:true \
          "Could not launch $1" "${err:-unknown error}" \

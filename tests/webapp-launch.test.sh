@@ -3,7 +3,7 @@
 # reaches the browser with the app's URL, and the launch path stays lean -- it
 # must not import argparse, the network stack or the modules only install and
 # edit use, which together were most of its startup time. The helper runs the
-# manager from cached bytecode and reads the app's metadata fresh every launch.
+# manager's current source on every launch and reads the app's metadata fresh.
 #
 # The browser is a stub that records its arguments, and everything lives under
 # a scratch XDG tree, so nothing here opens a window or touches the network.
@@ -107,8 +107,7 @@ assert got == want, got
 PY
 printf 'ok: icon links are still ranked\n'
 
-# ── the helper runs the manager from cached bytecode ────────────────────────
-# Run as a script, manager.py would be recompiled from source on every launch.
+# ── the helper always runs the manager's current source ─────────────────────
 # A copy under the scratch config home also exercises the helper's first choice
 # of manager, which the checkout fallback above does not.
 mkdir -p "$test_root/config/hypr"
@@ -124,11 +123,29 @@ launch_and_wait() {
   [[ -f $browser_log ]] || fail "the browser was never started for $1"
 }
 launch_and_wait tube
-compgen -G "$test_root/config/hypr/webapp/__pycache__/manager.*.pyc" >/dev/null ||
-  fail 'the helper left no manager bytecode behind'
 [[ $(<"$browser_log") == --app=https://tube.example.com/watch ]] ||
   fail "the browser got the wrong arguments from the scratch manager: $(<"$browser_log")"
-printf 'ok: the helper runs the manager from bytecode\n'
+printf 'ok: the helper finds the manager under the config home\n'
+
+# A bytecode cache keys on the source's modification time (whole seconds) and
+# size. An edit that keeps both -- same-length change within the same second,
+# the way a quick fix or a revert lands -- would keep running the old code if
+# the manager were loaded from a cache. Swap two letters in the browser flag
+# and restore the old mtime: the next launch must use the new source.
+scratch_manager="$test_root/config/hypr/webapp/manager.py"
+cp -p "$scratch_manager" "$test_root/manager.stamp"
+size_before=$(stat -c %s "$scratch_manager")
+sed -i 's|cmd = \[browser, f"--app={url}"\]|cmd = [browser, f"--aap={url}"]|' "$scratch_manager"
+touch -r "$test_root/manager.stamp" "$scratch_manager"
+[[ $(stat -c %s "$scratch_manager") == "$size_before" ]] ||
+  fail 'the stale-source fixture changed the manager size'
+grep -q -- '--aap=' "$scratch_manager" || fail 'the stale-source fixture did not edit the manager'
+launch_and_wait tube
+[[ $(<"$browser_log") == --aap=https://tube.example.com/watch ]] ||
+  fail "a same-size, same-second edit of manager.py was not picked up: $(<"$browser_log")"
+printf 'ok: an edit to manager.py is used by the very next launch\n'
+sed -i 's|--aap=|--app=|' "$scratch_manager"
+touch -r "$test_root/manager.stamp" "$scratch_manager"
 
 # ── every launch reads the metadata again ───────────────────────────────────
 sed -i 's|https://tube.example.com/watch|https://tube.example.com/edited?x=1#f|' \
