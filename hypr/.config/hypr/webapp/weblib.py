@@ -384,9 +384,9 @@ class WebApp:
     """One app's metadata record.
 
     Written out by hand instead of with @dataclass: dataclasses imports inspect
-    and most of its own dependency tree, which cost more than the rest of a menu
-    click's launch put together. Fields, order, defaults, repr and equality match
-    what the dataclass generated.
+    and much of its dependency tree, which a menu-click launch has no other use
+    for. Fields, order, defaults, repr and equality match what the dataclass
+    generated.
     """
 
     _FIELDS = ("id", "name", "url", "icon", "desktop_file", "wm_class",

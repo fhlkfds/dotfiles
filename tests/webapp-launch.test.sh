@@ -76,7 +76,7 @@ printf 'ok: launch skips argparse, the network stack and the manager-only module
 out=$(webapp launch --print-command tube)
 [[ $out == *'"--app=https://tube.example.com/watch"'* ]] ||
   fail "--print-command lost the URL: $out"
-webapp launch --help | grep -q -- '--print-command' ||
+webapp launch --help | grep -- '--print-command' >/dev/null ||
   fail 'launch --help no longer reaches argparse'
 printf 'ok: other launch forms still parse normally\n'
 
