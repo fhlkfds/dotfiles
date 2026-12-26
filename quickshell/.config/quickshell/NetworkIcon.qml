@@ -1,14 +1,15 @@
 import QtQuick
 
-Item {
+// Network on the bar. The glyph says how: a wired plug, or Wi-Fi bars. With no
+// connection it turns to the warning colour.
+BarButton {
   id: root
-  property real barScale: 1.0
-  function s(n) { return Theme.fs(n * root.barScale) }
   required property string screenName
-  implicitWidth: label.implicitWidth + root.s(16)
-  implicitHeight: label.implicitHeight + root.s(6)
-  readonly property string glyph: {
-    if (NetworkState.connType === "ethernet") return String.fromCodePoint(0xef44)
+  readonly property bool online: NetworkState.connType === "ethernet"
+                                 || NetworkState.connType === "wifi"
+
+  glyph: {
+    if (NetworkState.connType === "ethernet") return String.fromCodePoint(0xf0200)
     if (NetworkState.connType === "wifi") {
       const strength = NetworkState.signalPct
       if (strength >= 75) return String.fromCodePoint(0xf0928)
@@ -16,9 +17,11 @@ Item {
       if (strength >= 25) return String.fromCodePoint(0xf0922)
       return String.fromCodePoint(0xf091f)
     }
-    return String.fromCodePoint(0xf05aa)
+    return String.fromCodePoint(0xf092e)
   }
-  Text { id: label; anchors.centerIn: parent; text: root.glyph; font.family: Theme.glyphFamily; font.pixelSize: root.s(15); color: Theme.text }
-  MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton; onClicked: NetworkState.togglePanel(root.screenName) }
+  tint: root.online ? Theme.barInk : Theme.barWarn
+  open: NetworkState.panelVisible && NetworkState.panelScreen === root.screenName
+  onClicked: NetworkState.togglePanel(root.screenName)
+
   NetworkPanel { anchorItem: root; ownerScreen: root.screenName }
 }

@@ -37,12 +37,12 @@ Item {
         }
       }
 
-      UpdatesIcon { barScale: root.barScale }
+      UpdatesIcon { screenName: root.screenName }
       DisplayIcon { screenName: root.screenName; barScale: root.barScale }
       DndIcon { barScale: root.barScale }
-      NetworkIcon { screenName: root.screenName; barScale: root.barScale }
-      BluetoothIcon { screenName: root.screenName; barScale: root.barScale }
-      AudioIcon { screenName: root.screenName; barScale: root.barScale }
+      NetworkIcon { screenName: root.screenName }
+      BluetoothIcon { screenName: root.screenName }
+      AudioIcon { screenName: root.screenName }
       ClipboardIcon { screenName: root.screenName; barScale: root.barScale }
     }
 

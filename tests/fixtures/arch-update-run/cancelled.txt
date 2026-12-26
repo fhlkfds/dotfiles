@@ -1,0 +1,202 @@
+[?25l:: Synchronizing package databases...
+LOG [2026-12-24T18:40:22+0000] [PACMAN] Running 'pacman -S -y --noconfirm --config /etc/pacman.conf --'
+LOG [2026-12-24T18:40:22+0000] [PACMAN] synchronizing package lists
+LOG [2026-12-24T18:40:30+0000] [PACMAN] Running 'pacman -S -y -u --noconfirm --config /etc/pacman.conf --'
+LOG [2026-12-24T18:40:30+0000] [PACMAN] synchronizing package lists
+LOG [2026-12-24T18:40:30+0000] [PACMAN] starting full system upgrade
+LOG [2026-12-24T18:40:52+0000] [ALPM] running '10-openssh-mark-sshd-for-restart.hook'...
+LOG [2026-12-24T18:40:52+0000] [ALPM] running 'texinfo-remove.hook'...
+LOG [2026-12-24T18:40:53+0000] [ALPM] transaction started
+ core downloading...
+ extra downloading...
+[?25h:: [1mSearching AUR for updates...[0m
+:: [1mSearching databases for updates...[0m
+:: 252 packages to upgrade/install.
+238  core/flex                             2.6.4-6                  -> 2.7.20-1
+208  core/linux-api-headers                7.2-1                    -> 7.3-1
+186  core/tzdata                           2026e-1                  -> 2026f-1
+180  extra/adwaita-icon-theme-legacy       46.2-3                   -> 46.2-4
+179  extra/alsa-card-profiles              1:1.6.9-1                -> 1:1.6.12-1
+166  extra/ffmpeg                          2:9.0.2-2                -> 2:9.1-4
+164  extra/frameworkintegration            6.31.0-1                 -> 6.33.0-1
+ 23  extra/srt                             1.5.7-2                  -> 1.5.7-3
+ 22  extra/svt-av1                         4.2.0-1                  -> 4.3.0-1
+  1  aur/yay-bin                           13.1.0-1                 -> 13.1.1-1 [3d8h]
+==> Packages to exclude: (eg: "1 2 3", "1-3", "^4" or repo name)
+ -> Excluding packages may cause partial upgrades and break systems
+==> 
+Sync Explicit (35): polkit-128-2, neovim-0.13.0-1, frameworkintegration-6.33.0-1, vulkan-swrast-1:26.3.2-1, kirigami-6.33.0-1, bluez-5.88-1, openssh-10.6p2-1, mesa-1:26.3.2-1, bluez-utils-5.88-1, qt6-wayland-6.12.1-1, python-numpy-2.5.5-1, imagemagick-7.1.2.38-1, python-gobject-3.58.2-1, ffmpeg-2:9.1-4, python-dbusmock-0.39.0-1, wireplumber-0.5.21-1, python-pillow-13.0.0-1, pipewire-1:1.6.12-1, ksvg-6.33.0-1, tmux-3.8_a-1, git-2.56.1-1, rsync-3.5.2-3, libnotify-0.8.9-1, upower-1.91.6-1, pipewire-pulse-1:1.6.12-1, qt6-declarative-6.12.1-1, qt6-svg-6.12.1-1, vim-9.2.1453-1, noto-fonts-1:2026.12.01-1, kitty-0.51.1-1, kio-6.33.0-1, hyprland-0.57.2-5, qt6-5compat-6.12.1-1, networkmanager-1.58.1-3, pango-1:1.59.0-1
+Sync Dependency (216): libnghttp2-1.71.0-1, libngtcp2-1.26.0-2, svt-av1-4.3.0-1, kdbusaddons-6.33.0-1, fakeroot-2:1.37.2-1, breeze-icons-6.33.0-1, bluez-libs-5.88-1, libpulse-17.0+r134+g77d25a1e6-2, libcloudproviders-0.4.2-1, sdl3-3.4.22-1, iproute2-7.3.0-1, fribidi-1.0.18-1, sdl2-compat-2.32.76-1, kguiaddons-6.33.0-1, glslang-1:1.4.370.0-1, python-3.14.10-1, hyprland-guiutils-0.2.2-8, flex-2.7.20-1, gawk-5.4.2-1, libwacom-2.20.1-1, kwallet-6.33.0-1, at-spi2-core-2.62.2-1, libsasl-2.1.28-6, systemd-sysvcompat-262.2-1, libjpeg-turbo-3.2.1-1, libmm-glib-1.24.2-2, libmodplug-0.8.9.2-1, libblockdev-swap-3.6.0-1, libnghttp3-1.19.0-1, python-packaging-26.4-1, adwaita-icon-theme-legacy-46.2-4, libluv-1.53.0.1-1, libxkbcommon-x11-1.13.3-1, tomlplusplus-3.5.1-1, freetype2-2.15.0-1, kitty-shell-integration-0.51.1-1, libldap-2.7.2-3, libssh2-1.11.1-8, glibc-2.44+r95+ga19add984c22-1, procps-ng-4.0.8-1, glycin-2.2.6-2, librsvg-2:2.63.5-1, spirv-tools-1:1.4.370.0-1, libblockdev-part-3.6.0-1, libevent-2.1.13-3, hyprtoolkit-0.8.0-1, libp11-kit-0.26.6-1, llvm-libs-23.1.7-3, libstemmer-3.2.1-1, kconfigwidgets-6.33.0-1, aquamarine-0.16.0-1, libpciaccess-0.19.1-1, boost-libs-1.92.0-2, coreutils-9.12-3, mobile-broadband-provider-info-20261111-1, zlib-1:1.4-1, qt6-base-6.12.1-2, qca-qt6-2.3.12-3, audit-4.2.2-1, hyprcursor-0.1.14-1, libblockdev-3.6.0-1, knotifications-6.33.0-1, lz4-1:1.11.1-1, avahi-1:0.9rc5-2, kcodecs-6.33.0-1, nss-3.135-1, cryptsetup-2.8.9-1, solid-6.33.0-1, kcrash-6.33.0-1, libplacebo-7.387.0-2, guile-3.0.12-1, gdb-common-18.1-4, linux-api-headers-7.3-1, spandsp-3.1.2-1, vulkan-mesa-implicit-layers-1:26.3.2-1, kwidgetsaddons-6.33.0-1, libxtst-1.2.6-1, gdb-18.1-4, libopenmpt-0.8.10-1, speexdsp-1.2.1-3, shaderc-2026.5-1, libgpg-error-1.62-1, elfutils-0.197-1, srt-1.5.7-3, kservice-6.33.0-1, kmod-34.4-1, libxi-1.8.4-1, hwdata-0.414-1, xkeyboard-config-2.49-1, libblockdev-fs-3.6.0-1, pipewire-audio-1:1.6.12-1, kglobalaccel-6.33.0-1, kconfig-6.33.0-1, dbus-1.16.6-1, pcre2-10.50-1, libelf-0.197-1, webrtc-audio-processing-1-1.3-6, which-2.26-1, speex-1.2.1-3, ca-certificates-mozilla-3.135-1, libinput-1.33.1-1, pkgconf-3.0.11-1, openssl-4.1.1-1, udisks2-2.12.1-1, kbookmarks-6.33.0-1, libei-1.6.0-2, qt6-shadertools-6.12.1-1, libpipewire-1:1.6.12-1, ki18n-6.33.0-1, wlroots0.20-0.20.3-1, libimobiledevice-1.4.0-3, kwindowsystem-6.33.0-1, kcompletion-6.33.0-1, libsoup3-3.8.2-1, kitty-terminfo-0.51.1-1, knewstuff-6.33.0-1, libxrender-0.9.13-1, libbpf-1.8.0-1, tdb-1.4.16-1, brotli-1.2.1-1, xz-5.8.5-1, xorg-server-common-26.1.0-4, libdwarf-1:2.3.4-1, patch-2.8.1-1, kjobwidgets-6.33.0-1, tpm2-tss-4.2.2s-2, alsa-card-profiles-1:1.6.12-1, expat-2.11.0-1, syndication-6.33.0-1, pacman-7.1.0.r9.g54d9411-4, pcsclite-2.5.5-1, tzdata-2026f-1, p11-kit-0.26.6-1, libssh-0.12.2-2, zstd-1.6.0-1, kpackage-6.33.0-1, libfontenc-1.1.10-1, libxfont2-2.0.10-1, libblockdev-loop-3.6.0-1, karchive-6.33.0-1, vapoursynth-81-1, gperftools-2.19.3-1, lcms2-2.20-1, libnm-1.58.1-3, libcolord-1.4.8-2, gtk-update-icon-cache-1:4.24.2-1, glib-networking-1:2.90.1-1, x265-4.4-1, kiconthemes-6.33.0-1, kitemviews-6.33.0-1, libblockdev-mdraid-3.6.0-1, desktop-file-utils-0.29-1, kcmutils-6.33.0-1, libcups-2:2.4.21-1, vim-runtime-9.2.1453-1, debugedit-5.4-1, libjxl-0.13.0-1, libnvme-1.17-1, krb5-1.22.4-1, aom-3.15.3-1, wayland-protocols-1.50-1, shadow-4.20.5.arch1-1, curl-8.24.0-1, device-mapper-2.03.44-1, mpg123-1.34.1-1, attica-6.33.0-1, kcoreaddons-6.33.0-1, perl-timedate-2.39-1, dav1d-1.5.5-1, wpa_supplicant-2:2.12-2, libblockdev-smart-3.6.0-1, gnutls-3.8.14-1, perl-5.44.0-1, libgudev-238-4, libbs2b-3.1.0-11, libxkbcommon-1.13.3-1, libxslt-1.1.45-5, libx11-1.8.14-1, re2-2:2026.12.08-1, kcolorscheme-6.33.0-1, libblockdev-nvme-3.6.0-1, xorg-xwayland-26.1.0-1, automake-1.20-1, libcap-ng-1.0-1, systemd-262.2-1, harfbuzz-15.2.0-1, libgcrypt-1.12.5-1, gnupg-2.4.9-4, systemd-libs-262.2-1, fontconfig-2:2.18.4-1, qt6-translations-6.12.1-1, vulkan-icd-loader-1.4.370.0-1, libglvnd-1.7.1-1, sndio-1.11.0-1, hyprgraphics-0.8.0-1, perl-error-0.17032-1, texinfo-7.3-3, sqlite-3.55.0-1, gpgme-2.3.1-1, glib2-2.90.2-1, sudo-1.9.17.p2-7, libunistring-1.5-1, python-dbus-1.5.1-1, hyprutils-0.14.5-1, libblockdev-crypto-3.6.0-1, libseccomp-2.6.2-1, libzip-1.12.1-1, libarchive-3.8.11-2, libuv-1.53.0-1, luajit-2.1.1795877850+b82d612-1, nspr-4.41-1, archlinux-keyring-20261204-1, kxmlgui-6.33.0-1, libpcap-1.11.1-1, libffi-3.8.3-1, libwireplumber-0.5.21-1
+AUR Explicit (1): yay-bin-13.1.1-1
+:: [1m(1/1) Downloaded PKGBUILD: yay-bin[0m
+  1 yay-bin                                  (Installed) (Build Files Exist)
+==> Packages to cleanBuild?
+==> [N]one [A]ll [Ab]ort [I]nstalled [No]tInstalled or (1 2 3, 1-3, ^4)
+==> None
+  1 yay-bin                                  (Installed) (Build Files Exist)
+==> Diffs to show?
+==> [N]one [A]ll [Ab]ort [I]nstalled [No]tInstalled or (1 2 3, 1-3, ^4)
+==> None
+[1m[32m==>(B[m[1m Making package: yay-bin 13.1.1-1 (Thu Dec 24 18:40:29 2026)(B[m
+[1m[32m==>(B[m[1m Retrieving sources...(B[m
+[1m[34m  ->(B[m[1m Downloading yay_13.1.1_x86_64.tar.gz...(B[m
+[1m[33m==> WARNING:(B[m[1m Skipping verification of source file PGP signatures.(B[m
+[1m[32m==>(B[m[1m Validating source_x86_64 files with sha256sums...(B[m
+    yay_13.1.1_x86_64.tar.gz ... Passed
+:: [1m(1/1) Parsing SRCINFO: yay-bin[0m
+[?25l:: Synchronizing package databases...
+ core downloading...
+ extra downloading...
+:: Starting full system upgrade...
+resolving dependencies...
+looking for conflicting packages...
+
+Package (257)                         Old Version               New Version               Net Change  Download Size
+
+extra/adwaita-icon-theme-legacy       46.2-3                    46.2-4                      0.00 MiB       2.17 MiB
+extra/alsa-card-profiles              1:1.6.9-1                 1:1.6.12-1                  0.00 MiB       0.03 MiB
+extra/cjson                                                     1.7.19-1                    0.09 MiB       0.03 MiB
+extra/ffmpeg                          2:9.0.2-2                 2:9.1-4                     1.79 MiB      16.11 MiB
+core/flex                             2.6.4-6                   2.7.20-1                    0.41 MiB       0.36 MiB
+extra/frameworkintegration            6.31.0-1                  6.33.0-1                    0.00 MiB       0.08 MiB
+core/libmicrohttpd                                              1.0.11-1                    0.62 MiB       0.29 MiB
+extra/librist                                                   0.2.21-1                    0.76 MiB       0.20 MiB
+core/linux-api-headers                7.2-1                     7.3-1                       0.07 MiB       1.53 MiB
+extra/mbedtls3                                                  3.6.8-1                     6.19 MiB       1.12 MiB
+core/openssl-3                                                  3.5.10-1                    8.54 MiB       2.48 MiB
+extra/sdbus-cpp                                                 2.4.0-1                     0.98 MiB       0.26 MiB
+extra/srt                             1.5.7-2                   1.5.7-3                     0.00 MiB       0.54 MiB
+extra/svt-av1                         4.2.0-1                   4.3.0-1                     0.15 MiB       2.04 MiB
+core/tzdata                           2026e-1                   2026f-1                     0.00 MiB       0.30 MiB
+
+Total Download Size:    485.21 MiB
+Total Installed Size:  2029.86 MiB
+Net Upgrade Size:        21.97 MiB
+
+:: Proceed with installation? [Y/n] 
+:: Retrieving packages...
+ ffmpeg-2:9.1-4-x86_64 downloading...
+ openssl-3-3.5.10-1-x86_64 downloading...
+ adwaita-icon-theme-legacy-46.2-4-any downloading...
+ svt-av1-4.3.0-1-x86_64 downloading...
+ linux-api-headers-7.3-1-x86_64 downloading...
+ mbedtls3-3.6.8-1-x86_64 downloading...
+ srt-1.5.7-3-x86_64 downloading...
+ flex-2.7.20-1-x86_64 downloading...
+ tzdata-2026f-1-x86_64 downloading...
+ libmicrohttpd-1.0.11-1-x86_64 downloading...
+ sdbus-cpp-2.4.0-1-x86_64 downloading...
+ librist-0.2.21-1-x86_64 downloading...
+ frameworkintegration-6.33.0-1-x86_64 downloading...
+ alsa-card-profiles-1:1.6.12-1-x86_64 downloading...
+ cjson-1.7.19-1-x86_64 downloading...
+checking keyring...
+checking package integrity...
+loading package files...
+checking for file conflicts...
+:: Running pre-transaction hooks...
+(1/2) Marking sshd.service for restart...
+Failed to connect to system scope bus via local transport: Host is down
+error: command failed to execute correctly
+(2/2) Removing old entries from the info directory file...
+:: Processing package changes...
+upgrading adwaita-icon-theme-legacy...
+LOG [2026-12-24T18:40:53+0000] [ALPM] upgraded adwaita-icon-theme-legacy (46.2-3 -> 46.2-4)
+upgrading alsa-card-profiles...
+LOG [2026-12-24T18:40:53+0000] [ALPM] upgraded alsa-card-profiles (1:1.6.9-1 -> 1:1.6.12-1)
+upgrading linux-api-headers...
+LOG [2026-12-24T18:40:53+0000] [ALPM] upgraded linux-api-headers (7.2-1 -> 7.3-1)
+upgrading tzdata...
+LOG [2026-12-24T18:40:54+0000] [ALPM] upgraded tzdata (2026e-1 -> 2026f-1)
+==> ERROR: There is no secret key available to sign with.
+==> Use 'pacman-key --init' to generate a default secret key.
+error: command failed to execute correctly
+    avahi-bookmarks: avahi-bookmarks
+    avahi-gtk: avahi-discover, avahi-discover-standalone, bshell, bssh, bvnc
+    python-dbus: Python bindings [installed]
+installing openssl-3...
+LOG [2026-12-24T18:41:13+0000] [ALPM] installed openssl-3 (3.5.10-1)
+installing cjson...
+LOG [2026-12-24T18:41:15+0000] [ALPM] installed cjson (1.7.19-1)
+installing libmicrohttpd...
+LOG [2026-12-24T18:41:15+0000] [ALPM] installed libmicrohttpd (1.0.11-1)
+installing mbedtls3...
+LOG [2026-12-24T18:41:15+0000] [ALPM] installed mbedtls3 (3.6.8-1)
+installing librist...
+LOG [2026-12-24T18:41:15+0000] [ALPM] installed librist (0.2.21-1)
+upgrading srt...
+LOG [2026-12-24T18:41:15+0000] [ALPM] upgraded srt (1.5.7-2 -> 1.5.7-3)
+upgrading svt-av1...
+LOG [2026-12-24T18:41:15+0000] [ALPM] upgraded svt-av1 (4.2.0-1 -> 4.3.0-1)
+LOG [2026-12-24T18:41:15+0000] [ALPM] transaction interrupted
+LOG [2026-12-24T18:41:36+0000] [PACMAN] Running 'pacman -U --noconfirm --config /etc/pacman.conf -- /home/tester/.cache/yay/yay-bin/yay-bin-13.1.1-1-x86_64.pkg.tar.zst /home/tester/.cache/yay/yay-bin/yay-bin-debug-13.1.1-1-x86_64.pkg.tar.zst'
+LOG [2026-12-24T18:41:36+0000] [ALPM] transaction started
+^C
+Interrupt signal received
+[?25h[?25h[1m[32m==>(B[m[1m Making package: yay-bin 13.1.1-1 (Thu Dec 24 18:41:19 2026)(B[m
+[1m[32m==>(B[m[1m Checking runtime dependencies...(B[m
+[1m[32m==>(B[m[1m Checking buildtime dependencies...(B[m
+[1m[32m==>(B[m[1m Retrieving sources...(B[m
+[1m[34m  ->(B[m[1m Found yay_13.1.1_x86_64.tar.gz(B[m
+[1m[32m==>(B[m[1m Validating source_x86_64 files with sha256sums...(B[m
+    yay_13.1.1_x86_64.tar.gz ... Passed
+[1m[32m==>(B[m[1m Removing existing $srcdir/ directory...(B[m
+[1m[32m==>(B[m[1m Extracting sources...(B[m
+[1m[34m  ->(B[m[1m Extracting yay_13.1.1_x86_64.tar.gz with bsdtar(B[m
+[1m[32m==>(B[m[1m Sources are ready.(B[m
+[1m[32m==>(B[m[1m Making package: yay-bin 13.1.1-1 (Thu Dec 24 18:41:27 2026)(B[m
+[1m[32m==>(B[m[1m Checking runtime dependencies...(B[m
+[1m[32m==>(B[m[1m Checking buildtime dependencies...(B[m
+[1m[33m==> WARNING:(B[m[1m Using existing $srcdir/ tree(B[m
+[1m[32m==>(B[m[1m Starting package()...(B[m
+[1m[32m==>(B[m[1m Tidying install...(B[m
+[1m[34m  ->(B[m[1m Removing libtool files...(B[m
+[1m[34m  ->(B[m[1m Removing static library files...(B[m
+[1m[34m  ->(B[m[1m Purging unwanted files...(B[m
+[1m[34m  ->(B[m[1m Stripping unneeded symbols from binaries and libraries...(B[m
+Error while writing index for `/home/tester/.cache/yay/yay-bin/pkg/yay-bin/usr/bin/yay': No debugging symbols
+gdb-add-index: No index was created for ./usr/bin/yay
+gdb-add-index: [Was there no debuginfo? Was there already an index?]
+[1m[34m  ->(B[m[1m Compressing man and info pages...(B[m
+[1m[32m==>(B[m[1m Checking for packaging issues...(B[m
+[1m[32m==>(B[m[1m Creating package "yay-bin"...(B[m
+[1m[34m  ->(B[m[1m Generating .PKGINFO file...(B[m
+[1m[34m  ->(B[m[1m Generating .BUILDINFO file...(B[m
+[1m[34m  ->(B[m[1m Generating .MTREE file...(B[m
+[1m[34m  ->(B[m[1m Compressing package...(B[m
+[1m[32m==>(B[m[1m Creating package "yay-bin-debug"...(B[m
+[1m[34m  ->(B[m[1m Generating .PKGINFO file...(B[m
+[1m[34m  ->(B[m[1m Generating .BUILDINFO file...(B[m
+[1m[34m  ->(B[m[1m Generating .MTREE file...(B[m
+[1m[34m  ->(B[m[1m Compressing package...(B[m
+[1m[32m==>(B[m[1m Finished making: yay-bin 13.1.1-1 (Thu Dec 24 18:41:36 2026)(B[m
+[1m[32m==>(B[m[1m Cleaning up...(B[m
+[?25lloading packages...
+resolving dependencies...
+looking for conflicting packages...
+
+Package (2)    Old Version  New Version  Net Change
+
+yay-bin        13.1.0-1     13.1.1-1       0.04 MiB
+yay-bin-debug  13.1.0-1     13.1.1-1       0.01 MiB
+
+Total Installed Size:  17.22 MiB
+Net Upgrade Size:       0.06 MiB
+
+:: Proceed with installation? [Y/n] 
+checking keyring...
+checking package integrity...
+loading package files...
+checking for file conflicts...
+:: Processing package changes...
+upgrading yay-bin...
+LOG [2026-12-24T18:41:36+0000] [ALPM] upgraded yay-bin (13.1.0-1 -> 13.1.1-1)
+upgrading yay-bin-debug...
+LOG [2026-12-24T18:41:37+0000] [ALPM] upgraded yay-bin-debug (13.1.0-1 -> 13.1.1-1)
+LOG [2026-12-24T18:41:41+0000] [ALPM] transaction completed
+LOG [2026-12-24T18:41:41+0000] [ALPM] running '35-systemd-update.hook'...
+LOG [2026-12-24T18:41:41+0000] [PACMAN] Running 'pacman -D -q --asdeps --noconfirm --config /etc/pacman.conf -- yay-bin-debug'
+LOG [2026-12-24T18:41:41+0000] [PACMAN] Running 'pacman -D -q --asexplicit --noconfirm --config /etc/pacman.conf -- yay-bin'
+:: Running post-transaction hooks...
+(1/1) Arming ConditionNeedsUpdate...
+[?25h[?25l[?25h[?25l[?25h

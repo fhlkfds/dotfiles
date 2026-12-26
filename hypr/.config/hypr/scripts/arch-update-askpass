@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Hand sudo the password typed in the update panel.
+
+sudo -A runs this program when it needs a password. It asks arch-update-run,
+which asks the panel, so nothing is typed in a hidden terminal and the password
+never appears on a command line. Exits 1 when the question was cancelled.
+"""
+
+import json
+import os
+import socket
+import sys
+
+if "ARCH_UPDATE_RUN_SOCKET" not in os.environ:
+    sys.exit("arch-update-askpass: only arch-update-run can start this")
+with socket.socket(socket.AF_UNIX) as connection:
+    connection.connect(os.environ["ARCH_UPDATE_RUN_SOCKET"])
+    connection.sendall(b'{"cmd":"ask"}\n')
+    reply = json.loads(connection.makefile().readline() or "{}")
+if "password" not in reply:
+    sys.exit(1)
+print(reply["password"])

@@ -1,39 +1,25 @@
 import QtQuick
 
-Item {
+// Volume on the bar. Left or middle click opens the panel, right click mutes,
+// the wheel changes the volume.
+BarButton {
   id: root
-
-  // Bar chrome scale, passed down from Bar.qml. Kept separate from Theme.fs so
-  // the bar can be sized independently of the panels and of GTK text scaling.
-  property real barScale: 1.0
-  function s(n) { return Theme.fs(n * root.barScale) }
   required property string screenName
+  // Off on a narrow bar, where the glyph alone has to do.
+  property bool showLevel: true
 
-  implicitWidth: label.implicitWidth + root.s(16)
-  implicitHeight: label.implicitHeight + root.s(6)
-
-  Text {
-    id: label
-    anchors.centerIn: parent
-    text: AudioState.glyph
-    font.family: Theme.glyphFamily
-    font.pixelSize: root.s(15)
-    color: AudioState.muted ? Theme.textMuted : Theme.text
+  glyph: AudioState.glyph
+  label: !root.showLevel ? "" : AudioState.muted ? "Mute" : AudioState.volumePct + "%"
+  tint: AudioState.muted ? Theme.barDim : Theme.barInk
+  open: AudioState.panelVisible && AudioState.panelScreen === root.screenName
+  acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+  onClicked: button => {
+    if (button === Qt.RightButton)
+      AudioState.toggleMute()
+    else
+      AudioState.togglePanel(root.screenName)
   }
-
-  MouseArea {
-    anchors.fill: parent
-    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-    onClicked: mouse => {
-      if (mouse.button === Qt.RightButton)
-        AudioState.toggleMute()
-      else
-        AudioState.togglePanel(root.screenName)
-    }
-    onWheel: wheel => {
-      AudioState.stepVolume(wheel.angleDelta.y > 0 ? 0.03 : -0.03)
-    }
-  }
+  onScrolled: delta => AudioState.stepVolume(delta > 0 ? 0.03 : -0.03)
 
   AudioPanel {
     anchorItem: root

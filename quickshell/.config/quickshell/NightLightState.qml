@@ -44,7 +44,6 @@ Singleton {
       return
     panelScreen = screenName
     panelVisible = true
-    refresh()
   }
 
   function close() { panelVisible = false }
@@ -209,6 +208,12 @@ Singleton {
       root.refresh()
     }
   }
+
+  // Opening the menu starts nothing: the status is read when the shell starts
+  // and again whenever the light changes, so it is already here.
+  Component.onCompleted: root.refresh()
+  readonly property bool lightObserved: ModesState.mode("night-light").observed === true
+  onLightObservedChanged: root.refresh()
 
   // Keeps "on now" and the next switch current while the panel is open.
   Timer {

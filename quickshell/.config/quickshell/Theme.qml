@@ -2,6 +2,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "theme/Contrast.js" as Contrast
 
 // Central palette, typography and metrics for the whole shell.
 //
@@ -87,6 +88,36 @@ Singleton {
   // than being a hardcoded translucent white.
   readonly property color hairline: Qt.rgba(
     root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
+
+  // --- text on the bar and in its menus ----------------------------------------
+  // The palette roles above, lifted until they read on the surfaces they sit on
+  // (see theme/Contrast.js). `bar*` is for the islands, `menu*` for the cards
+  // that open under them.
+  readonly property var barSurfaces: [root.backgroundAlt, root.surfaceColor]
+  readonly property var menuSurfaces: [root.background, root.surfaceColor]
+
+  function readable(color, surfaces, ratio) {
+    const c = Contrast.fit(color, surfaces, ratio)
+    return Qt.rgba(c.r, c.g, c.b, 1)
+  }
+
+  readonly property color barInk: readable(foregroundBright, barSurfaces, 7)
+  readonly property color barDim: readable(foreground, barSurfaces, 5.6)
+  readonly property color barAccent: readable(accent, barSurfaces, 5.6)
+  readonly property color barGood: readable(green, barSurfaces, 5.6)
+  readonly property color barWarn: readable(yellow, barSurfaces, 5.6)
+  readonly property color barBad: readable(red, barSurfaces, 5.6)
+
+  readonly property color menuInk: readable(foregroundBright, menuSurfaces, 7)
+  readonly property color menuDim: readable(foreground, menuSurfaces, 5.6)
+  readonly property color menuAccent: readable(accent, menuSurfaces, 5.6)
+  readonly property color menuGood: readable(green, menuSurfaces, 5.6)
+  readonly property color menuWarn: readable(yellow, menuSurfaces, 5.6)
+  readonly property color menuBad: readable(red, menuSurfaces, 5.6)
+
+  // Text on a solid accent fill.
+  readonly property color accentInk: readable(
+    Contrast.luminance(accent) > 0.18 ? background : foregroundBright, [accent], 5.6)
 
   // Opacity for states rather than colours: an unavailable control keeps its
   // colour and loses presence.
@@ -243,7 +274,6 @@ Singleton {
   // Card sizes
   readonly property int weatherCardW: fs(250)
   readonly property int weatherCardH: fs(170)
-  readonly property int profileCardW: fs(300)
   readonly property int dateCardW: fs(120)
   readonly property int dateCardH: fs(200)
   // 6-week grid (~240) + card title (~22) + padding (32).
@@ -252,15 +282,11 @@ Singleton {
   readonly property int coverSize: fs(280)
   readonly property int mediaSideW: fs(290)
   readonly property int lyricsW: fs(290)
-  readonly property int heroCardW: fs(260)
-  readonly property int heroCardH: fs(210)
-  readonly property int heroGauge: fs(92)
   // Five of these plus four gaps must fit perfPageW: 5*162 + 4*12 = 858.
   readonly property int smallCardW: fs(162)
   readonly property int smallCardH: fs(130)
   readonly property int hourCardW: fs(85)
   readonly property int hourCardH: fs(120)
-  readonly property int avatarSize: fs(66)
 
   // --- keybindings menu tokens ------------------------------------------------
   // Every dimension and colour weight of the Super+K palette lives here; nothing
@@ -384,36 +410,22 @@ Singleton {
   // Metrics that must track the font scale so text does not clip.
   //
   // The bar is a transparent strip; the only thing painted on it is a row of
-  // islands (BarIsland.qml). The reserved height is therefore a gap, one
-  // island, and a matching gap, so the capsules float clear of the screen edge
-  // instead of butting against it. barInner is the tallest chrome an island has
-  // to hold -- the 26 design-px workspace cell at the 1.25x bar scale.
-  readonly property int barInner: fs(33)
-  readonly property int barGap: fs(5)
-  readonly property int barIslandHeight: barInner + fs(7)
+  // islands (BarIsland.qml). The reserved height is a gap, one island, and a
+  // matching gap, so the capsules float clear of the screen edge.
+  readonly property int barGap: fs(4)
+  readonly property int barIslandHeight: fs(40)
   readonly property int barHeight: barIslandHeight + barGap * 2
-  // Horizontal breathing room between an island's edge and its first module.
-  // Larger than the vertical padding because the capsule's rounded ends eat
-  // into the corners.
-  readonly property int barIslandPadding: fs(10)
+  // Room between an island's edge and its first module. Modules bring their
+  // own side padding, so this only has to clear the rounded ends.
+  readonly property int barIslandPadding: fs(6)
   // Gap from the screen's left/right edge to the outermost island.
-  readonly property int barSideMargin: fs(10)
+  readonly property int barSideMargin: fs(8)
   // Gap between two islands on the same side.
-  readonly property int barIslandGap: fs(7)
+  readonly property int barIslandGap: fs(8)
 
-  // Bar content scale, by bar width. 1.25x is the ceiling: past that the
-  // chrome just looks oversized.
-  //
-  // The divisor matters on a rotated monitor. At 1.25x the three island groups
-  // measure ~394 + ~364 + ~337 px, which with margins and separators needs
-  // ~1130px -- more than the 1080 a portrait 1920x1080 output gives. A bar that
-  // cannot shrink below 1.0 (the old floor) has no way out of that, and the
-  // islands collide. 960 is that ~1130 plus headroom, so a 1080px bar lands
-  // near 1.12 and still fits once the record indicator and a mode pill appear.
-  // The 0.85 floor stops a very narrow bar from scaling itself unreadable.
-  function barScaleFor(w) {
-    return Math.max(0.85, Math.min(1.25, w / 960))
-  }
+  // A bar too narrow for every word: a rotated 1080 px monitor, for one. It
+  // keeps every item and drops text a glyph already covers.
+  function barTight(width) { return width < fs(1500) }
   readonly property int panelMargin: fs(16)
   readonly property int sectionSpacing: fs(14)
   readonly property int itemSpacing: fs(8)

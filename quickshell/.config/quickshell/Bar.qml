@@ -331,26 +331,6 @@ Scope {
   Variants {
     model: Quickshell.screens
 
-    ModesPanel {
-      required property var modelData
-      screen: modelData
-      ownerScreen: modelData.name
-    }
-  }
-
-  Variants {
-    model: Quickshell.screens
-
-    NightLightPanel {
-      required property var modelData
-      screen: modelData
-      ownerScreen: modelData.name
-    }
-  }
-
-  Variants {
-    model: Quickshell.screens
-
     TimerPanel {
       required property var modelData
       screen: modelData
@@ -422,12 +402,8 @@ Scope {
       }
       implicitHeight: Theme.barHeight
 
-      // Content scale for the bar: the tallest chrome is the workspace cell at
-      // 26 design px, so 1.25x gives 33px inside a 40px island -- about 3px of
-      // padding above and below. Narrow bars scale down instead, so the three
-      // island groups keep their separation on a rotated monitor. See
-      // Theme.barScaleFor for why the curve is what it is.
-      readonly property real barScale: Theme.barScaleFor(width)
+      // Narrow bars keep every item and drop some of the words.
+      readonly property bool tight: Theme.barTight(width)
 
       // The strip paints nothing of its own. Everything visible is a BarIsland
       // floating on it, which is what makes the bar read as capsules over the
@@ -442,31 +418,59 @@ Scope {
         acceptedButtons: Qt.AllButtons
       }
 
+      // On top of everything, but it only watches: pressing the bar closes an
+      // open bar menu, and the press still reaches the item under it.
+      Item {
+        id: pressWatcher
+        z: 1
+        anchors.fill: parent
+        PointHandler {
+          acceptedButtons: Qt.AllButtons
+          onActiveChanged: if (active) BarMenus.pressedAt(pressWatcher, point.position)
+        }
+      }
+
       BarIsland {
         id: leftIsland
         anchors.left: parent.left
         anchors.leftMargin: Theme.barSideMargin
         anchors.verticalCenter: parent.verticalCenter
-        moduleSpacing: Theme.fs(4 * panel.barScale)
 
-        WorkspacesModule { id: workspaces; barScale: panel.barScale }
+        WorkspacesModule { cellWidth: Theme.fs(panel.tight ? 24 : 28) }
       }
 
-      // The clock is the center anchor. Indicators grow left without nudging
-      // it. See BarCenter.qml.
+      // The clock is the center anchor. Indicators grow outward on both sides
+      // without nudging it. See BarCenter.qml.
       BarCenter {
         id: centerGroup
         anchors.fill: parent
-        barScale: panel.barScale
+        tight: panel.tight
         leftEdge: leftIsland.x + leftIsland.width
         rightEdge: rightGroup.x
-        // The time and the weather beside it open the dashboard.
+        clockOpen: DashboardState.panelVisible
+                   && DashboardState.panelScreen === panel.modelData.name
         onClockClicked: DashboardState.togglePanel(panel.modelData.name)
 
-        RecordIcon { barScale: panel.barScale }
-        UpdatesIcon { barScale: panel.barScale }
-        TimerIcon { screenName: panel.modelData.name; barScale: panel.barScale }
-        ModeIndicators { screenName: panel.modelData.name; barScale: panel.barScale }
+        RecordIcon {}
+        trailing: [
+          TimerIcon { screenName: panel.modelData.name },
+          UpdatesIcon { id: updatesIcon; screenName: panel.modelData.name }
+        ]
+      }
+
+      UpdatesPanel {
+        anchorItem: updatesIcon
+        ownerScreen: panel.modelData.name
+      }
+
+      ModesPanel {
+        anchorItem: modesIcon
+        ownerScreen: panel.modelData.name
+      }
+
+      NightLightPanel {
+        anchorItem: nightIcon
+        ownerScreen: panel.modelData.name
       }
 
       DashboardPanel {
@@ -491,35 +495,29 @@ Scope {
         BarIsland {
           id: trayIsland
           anchors.verticalCenter: parent.verticalCenter
-          moduleSpacing: Theme.fs(2 * panel.barScale)
 
           // Using SystemTray here is what makes the shell the desktop's tray
           // host. Without it, apps find no tray and hide their icons.
           // Pinned apps draw in AppLauncher, so the tray skips their icons.
-          SystemTrayWidget { parentWindow: panel; barScale: panel.barScale; pinnedApps: appLauncher.apps }
-          AppLauncher { id: appLauncher; parentWindow: panel; barScale: panel.barScale }
-          WindowsVmIcon { barScale: panel.barScale }
-          BluetoothIcon { screenName: panel.modelData.name; barScale: panel.barScale }
-          NetworkIcon { screenName: panel.modelData.name; barScale: panel.barScale }
-          AudioIcon { screenName: panel.modelData.name; barScale: panel.barScale }
-          BatteryIcon { barScale: panel.barScale }
+          SystemTrayWidget { parentWindow: panel; pinnedApps: appLauncher.apps }
+          AppLauncher { id: appLauncher; parentWindow: panel }
+          WindowsVmIcon {}
         }
 
-        // Power gets a circular island of its own. It is the only destructive
-        // control on the bar, so it does not share a capsule with the icons a
-        // mis-aimed click would otherwise be one pixel away from.
         BarIsland {
-          id: powerIsland
+          id: controlsIsland
           anchors.verticalCenter: parent.verticalCenter
-          implicitWidth: Theme.barIslandHeight
 
-          IconButton {
+          ModeIndicators { id: modesIcon; screenName: panel.modelData.name }
+          NightIcon { id: nightIcon; screenName: panel.modelData.name }
+          BluetoothIcon { screenName: panel.modelData.name }
+          NetworkIcon { screenName: panel.modelData.name }
+          AudioIcon { screenName: panel.modelData.name; showLevel: !panel.tight }
+          BatteryIcon { showLevel: !panel.tight }
+          BarButton {
             id: powerButton
-            anchors.verticalCenter: parent.verticalCenter
-            bordered: false
             glyph: String.fromCodePoint(0xf0425) // md-power
-            size: Theme.fs(28 * panel.barScale)
-            glyphSize: Theme.fs(15 * panel.barScale)
+            open: powerPopup.visible
             onClicked: powerPopup.visible = !powerPopup.visible
           }
         }
@@ -533,12 +531,12 @@ Scope {
       // Keep the clipboard and display panels available through their IPC
       // shortcuts after removing their bar icons.
       ClipboardPanel {
-        anchorItem: trayIsland
+        anchorItem: controlsIsland
         ownerScreen: panel.modelData.name
       }
 
       DisplayPanel {
-        anchorItem: trayIsland
+        anchorItem: controlsIsland
         ownerScreen: panel.modelData.name
       }
     }

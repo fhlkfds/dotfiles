@@ -20,7 +20,7 @@ ln -s "$(command -v mktemp)" "$fixture/mktemp"
 ln -s "$(command -v rm)" "$fixture/rm"
 
 output=$(PATH="$fixture" "$repo_root/hypr/.config/hypr/scripts/arch-updates")
-[[ $output == '{"repo":2,"aur":1,"total":3,"repoPackages":["core","extra"],"aurPackages":["aur-one"]}' ]]
+[[ $output == '{"repo":2,"aur":1,"total":3,"packages":[{"name":"core","old":"1","new":"2","source":"repo"},{"name":"extra","old":"1","new":"2","source":"repo"},{"name":"aur-one","old":"1","new":"2","source":"aur"}]}' ]]
 
 # yay 13 appends the update's age. Rejecting that failed the whole check, so
 # the bar showed "!" over hundreds of pending repo updates. The synthetic
@@ -28,19 +28,19 @@ output=$(PATH="$fixture" "$repo_root/hypr/.config/hypr/scripts/arch-updates")
 # yay 13 itself omits ignored packages from its query output.
 printf '#!/bin/sh\nprintf "terraform-bin 1.16.3-1.0 -> 1.16.5-1.0 [15h44m]\\nbrave-bin 1:1.95.104-1 -> 1:1.96.61-1 [1d1h]\\nheld 1-1 -> 2-1 [ignored]\\n"\n' > "$fixture/yay"
 output=$(PATH="$fixture" "$repo_root/hypr/.config/hypr/scripts/arch-updates")
-[[ $output == '{"repo":2,"aur":3,"total":5,"repoPackages":["core","extra"],"aurPackages":["terraform-bin","brave-bin","held"]}' ]] ||
+[[ $output == '{"repo":2,"aur":3,"total":5,"packages":[{"name":"core","old":"1","new":"2","source":"repo"},{"name":"extra","old":"1","new":"2","source":"repo"},{"name":"terraform-bin","old":"1.16.3-1.0","new":"1.16.5-1.0","source":"aur"},{"name":"brave-bin","old":"1:1.95.104-1","new":"1:1.96.61-1","source":"aur"},{"name":"held","old":"1-1","new":"2-1","source":"aur"}]}' ]] ||
   { printf 'FAIL: annotated yay output was rejected: %s\n' "$output" >&2; exit 1; }
 
 # Exit 2 is checkupdates reporting a clean system, not a failure.
 printf '#!/bin/sh\nexit 2\n' > "$fixture/checkupdates"
 printf '#!/bin/sh\nexit 1\n' > "$fixture/yay"
 output=$(PATH="$fixture" "$repo_root/hypr/.config/hypr/scripts/arch-updates")
-[[ $output == '{"repo":0,"aur":0,"total":0,"repoPackages":[],"aurPackages":[]}' ]]
+[[ $output == '{"repo":0,"aur":0,"total":0,"packages":[]}' ]]
 
 # An AUR helper that lists updates but exits non-zero still contributes a count.
 printf '#!/bin/sh\nprintf "aur-one 1 -> 2\\n"\nexit 1\n' > "$fixture/yay"
 output=$(PATH="$fixture" "$repo_root/hypr/.config/hypr/scripts/arch-updates")
-[[ $output == '{"repo":0,"aur":1,"total":1,"repoPackages":[],"aurPackages":["aur-one"]}' ]]
+[[ $output == '{"repo":0,"aur":1,"total":1,"packages":[{"name":"aur-one","old":"1","new":"2","source":"aur"}]}' ]]
 
 # A crash with no stderr is still a failed check, unlike yay's empty exit 1.
 printf '#!/bin/sh\nexit 139\n' > "$fixture/yay"
@@ -90,7 +90,7 @@ done
 rm "$fixture/err"
 printf '#!/bin/sh\nprintf "aur-one 1 -> 2\\n"\nprintf "warning: orphan package\\n" >&2\n' > "$fixture/yay"
 output=$(PATH="$fixture" "$repo_root/hypr/.config/hypr/scripts/arch-updates")
-[[ $output == '{"repo":0,"aur":1,"total":1,"repoPackages":[],"aurPackages":["aur-one"]}' ]]
+[[ $output == '{"repo":0,"aur":1,"total":1,"packages":[{"name":"aur-one","old":"1","new":"2","source":"aur"}]}' ]]
 
 # A failed sync must not be reported as "zero updates"; the widget keeps its
 # last known count when the script exits non-zero.
@@ -272,7 +272,7 @@ rm "$fixture/checkupdates"
 ln -s "$(command -v awk)" "$fixture/awk"
 printf '#!/bin/sh\nprintf "Listing...\\nalpha/stable 2.0 amd64 [upgradable]\\nbeta/stable 3.0 amd64 [upgradable]\\n"\n' > "$fixture/apt"
 output=$(PATH="$fixture" "$script" count)
-[[ $output == '{"repo":2,"aur":0,"total":2,"repoPackages":["alpha","beta"],"aurPackages":[]}' ]]
+[[ $output == '{"repo":2,"aur":0,"total":2,"packages":[{"name":"alpha","old":"","new":"","source":"repo"},{"name":"beta","old":"","new":"","source":"repo"}]}' ]]
 
 # $TERMINAL is preferred over the built-in candidate list.
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "$ARCH_UPDATES_TEST_LOG"\n' > "$fixture/myterm"
@@ -314,7 +314,7 @@ run_cached() {
 }
 
 first=$(run_cached)
-[[ $first == '{"repo":1,"aur":1,"total":2,"repoPackages":["core"],"aurPackages":["aur-one"]}' ]]
+[[ $first == '{"repo":1,"aur":1,"total":2,"packages":[{"name":"core","old":"1","new":"2","source":"repo"},{"name":"aur-one","old":"1","new":"2","source":"aur"}]}' ]]
 [[ $(grep -c '^yay$' "$calls") == 1 ]]
 
 second=$(run_cached)
@@ -329,6 +329,16 @@ printf '0' > "$cache/store/last-attempt"
 third=$(run_cached)
 [[ $third == "$first" ]]
 [[ $(grep -c '^yay$' "$calls") == 2 ]]
+
+# A recent entry from before the package list was added has to be counted again,
+# or the shell reads the missing list as "no updates".
+printf '{"repo":1,"aur":1,"total":2,"repoPackages":["core"],"aurPackages":["aur-one"]}\n' \
+  > "$cache/store/count.json"
+fourth=$(run_cached)
+if [[ $fourth != "$first" ]]; then
+  printf 'FAIL: served a cache without a package list: %s\n' "$fourth" >&2
+  exit 1
+fi
 
 # After a failure the cooldown reports an error rather than serving the last
 # good payload, so the widget keeps showing its own stale count.

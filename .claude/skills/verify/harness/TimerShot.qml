@@ -49,9 +49,9 @@ Scope {
         BarCenter {
           id: center
           anchors.fill: parent
-          barScale: Theme.barScaleFor(scene.width)
+          tight: Theme.barTight(scene.width)
 
-          TimerIcon { id: timerIcon; screenName: "shot"; barScale: center.barScale }
+          trailing: TimerIcon { id: timerIcon; screenName: "shot" }
         }
       }
 

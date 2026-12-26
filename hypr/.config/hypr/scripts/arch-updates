@@ -21,23 +21,22 @@ count_lines() {
   printf '%d' "$count"
 }
 
-package_names_json() {
-  local output=$1 line package escaped first=1
+# Turns "name old -> new" lines into JSON objects. apt lists names only, so the
+# versions stay empty there.
+packages_json() {
+  local source=$1 name old new field first=1
 
-  printf '['
-  while IFS= read -r line || [[ -n $line ]]; do
-    [[ -n $line ]] || continue
-    package=${line%%[[:space:]]*}
-    escaped=${package//\\\\/\\\\\\\\}
-    escaped=${escaped//\"/\\\"}
-    escaped=${escaped//$'\n'/\\n}
-    escaped=${escaped//$'\r'/\\r}
-    escaped=${escaped//$'\t'/\\t}
-    (( first )) || printf ','
-    printf '"%s"' "$escaped"
+  while read -r name old _ new _; do
+    [[ -n $name ]] || continue
+    ((first)) || printf ','
     first=0
-  done <<< "$output"
-  printf ']'
+    for field in name old new; do
+      local -n value=$field
+      value=${value//\\/\\\\}
+      value=${value//\"/\\\"}
+    done
+    printf '{"name":"%s","old":"%s","new":"%s","source":"%s"}' "$name" "$old" "$new" "$source"
+  done <<< "$2"
 }
 
 # checkupdates exits 2 when the sync succeeded and nothing is outdated, and
@@ -134,9 +133,10 @@ store_payload() {
 
 # Returns 0 and prints the cached JSON when the last attempt is still inside the
 # TTL and succeeded, 2 when it is inside the TTL but failed (so the caller keeps
-# showing its last known count), and 1 when the cache is cold or expired.
+# showing its last known count), and 1 when the cache is cold, expired, or from
+# before the package list was added: reading that as "no updates" would hide them.
 serve_cached() {
-  local last status
+  local last status payload
 
   ((cache_ttl > 0)) || return 1
   [[ -r $cache_stamp ]] || return 1
@@ -147,11 +147,13 @@ serve_cached() {
   status=0
   [[ -r $cache_status ]] && status=$(<"$cache_status")
   [[ $status == 0 && -s $cache_payload ]] || return 2
-  printf '%s\n' "$(<"$cache_payload")"
+  payload=$(<"$cache_payload")
+  [[ $payload == *'"packages"'* ]] || return 1
+  printf '%s\n' "$payload"
 }
 
 compute_count() {
-  local helper repo_output aur_output='' repo aur
+  local helper repo_output aur_output='' repo aur packages aur_packages
 
   if command -v pacman >/dev/null 2>&1 || command -v checkupdates >/dev/null 2>&1; then
     # Without pacman-contrib there is no checkupdates. Counting that as zero
@@ -171,9 +173,11 @@ compute_count() {
   fi
   repo=$(count_lines "$repo_output")
   aur=$(count_lines "$aur_output")
-  printf '{"repo":%d,"aur":%d,"total":%d,"repoPackages":%s,"aurPackages":%s}\n' \
-    "$repo" "$aur" "$((repo + aur))" \
-    "$(package_names_json "$repo_output")" "$(package_names_json "$aur_output")"
+  packages=$(packages_json repo "$repo_output")
+  aur_packages=$(packages_json aur "$aur_output")
+  [[ -n $packages && -n $aur_packages ]] && packages+=,
+  printf '{"repo":%d,"aur":%d,"total":%d,"packages":[%s]}\n' \
+    "$repo" "$aur" "$((repo + aur))" "$packages$aur_packages"
 }
 
 print_count() {

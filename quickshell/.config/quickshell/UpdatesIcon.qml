@@ -1,82 +1,38 @@
 import Quickshell
 import QtQuick
+import "updates/UpdatesLogic.js" as Logic
 
-Item {
+// Pending updates on the bar. A notification, not a permanent fixture: a clean
+// check that finds nothing shows nothing. A failed check is not a clean zero,
+// so it stays visible; otherwise a missing checkupdates or an AUR rate limit
+// would look exactly like an up-to-date system.
+BarButton {
   id: root
+  property string screenName: ""
+  readonly property bool failed: UpdatesState.view === "fail"
 
-  property real barScale: 1.0
-  function s(n) { return Theme.fs(n * root.barScale) }
-
-  // A notification, not a permanent fixture: a clean check that finds nothing
-  // shows nothing. A failed check is not a clean zero, so it stays visible
-  // (muted) with the failure in the hover; otherwise a missing checkupdates or
-  // an AUR rate limit would look exactly like an up-to-date system.
-  visible: UpdatesState.totalCount > 0 || UpdatesState.updating || UpdatesState.stale
-
-  implicitWidth: label.implicitWidth + root.s(16)
-  implicitHeight: label.implicitHeight + root.s(6)
-
-  Rectangle {
-    anchors.fill: parent
-    radius: Theme.radiusCell
-    color: UpdatesState.totalCount > 0 && !UpdatesState.stale ? Theme.accent : "transparent"
-  }
-
-  Text {
-    id: label
-    anchors.centerIn: parent
-    // An ellipsis while the upgrade terminal is open makes a second click
-    // obviously unnecessary, instead of looking like the first one was ignored.
-    text: UpdatesState.updating
-      ? "󰚰  …"
-      : UpdatesState.totalCount === 0 && UpdatesState.stale
-        ? "󰚰  !"
-        : "󰚰  " + UpdatesState.totalCount
-    font.family: Theme.glyphFamily
-    font.pixelSize: root.s(14)
-    color: UpdatesState.totalCount > 0 && !UpdatesState.stale ? Theme.onAccent : Theme.textMuted
-  }
-
-  MouseArea {
-    id: mouse
-    anchors.fill: parent
-    hoverEnabled: true
-    acceptedButtons: Qt.LeftButton
-    onClicked: UpdatesState.update()
-  }
+  visible: UpdatesState.shown
+  glyph: ({ run: "󰇚", auth: "󰌾", fail: "󰀦", cancel: "󰓛", ok: "󰄬" })[UpdatesState.view]
+    || "󰚰"
+  label: UpdatesState.pill || "!"
+  progress: UpdatesState.view === "run" ? Logic.fraction(UpdatesState.run) : -1
+  open: UpdatesState.panelVisible && UpdatesState.panelScreen === root.screenName
+  // The number runs over its own progress fill, so it takes the plain colour.
+  tint: UpdatesState.view === "run" ? Theme.barInk
+    : ({ good: Theme.barGood, warn: Theme.barWarn, bad: Theme.barBad })[UpdatesState.tone]
+      || (UpdatesState.stale ? Theme.barDim : Theme.barAccent)
+  onClicked: UpdatesState.togglePanel(root.screenName)
 
   PopupWindow {
-    visible: root.visible && mouse.containsMouse
+    visible: root.visible && root.hovered && !root.open
     anchor.item: root
     anchor.edges: Edges.Bottom
     anchor.gravity: Edges.Bottom
-    anchor.margins.top: 6
-    implicitWidth: 360
-    implicitHeight: tip.implicitHeight + 16
+    anchor.margins.top: Theme.fs(6)
+    color: "transparent"
+    implicitWidth: tip.implicitWidth
+    implicitHeight: tip.implicitHeight
 
-    Rectangle {
-      anchors.fill: parent
-      color: Theme.bg
-    }
-
-    Text {
-      id: tip
-      anchors.centerIn: parent
-      width: parent.width - 20
-      horizontalAlignment: Text.AlignLeft
-      wrapMode: Text.Wrap
-      // Counts only: a full package list can be long enough to cover the screen.
-      text: "Pacman: " + UpdatesState.repoCount
-            + "\nAUR: " + UpdatesState.aurCount
-            + (UpdatesState.stale ? "\nLast check failed" : "")
-            + (UpdatesState.updating
-              ? "\nUpdating…"
-              : UpdatesState.updateQueued
-                ? "\nUpdate queued until the check finishes"
-                : "\nClick to update")
-      color: Theme.text
-      font.family: Theme.uiFamily
-      font.pixelSize: Theme.fs(12)
-    }
+    UpdatesTip { id: tip }
   }
 }

@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+"""Run one system update in the background and publish its progress.
+
+Usage: arch-update-run start [--scope both|repo|aur] [--dry-run]
+
+Why it exists: the bar only draws the update. This process owns it, so
+restarting the shell cannot stop an upgrade halfway, and a new shell picks the
+run up again from the state file. The result comes from pacman.log and the exit
+status, never from the screen alone: yay exits 0 after a half-cancelled upgrade.
+
+Files, all in the run folder (private, and cleared at logout):
+  state.json   progress and result, replaced atomically
+  output.txt   what yay printed, without colour codes
+  socket       takes {"cmd":"password","password":"..."} and {"cmd":"cancel"}
+  lock         held while an update runs
+
+Exit status: 0 started, 4 already running, 2 bad arguments, 3 this machine
+cannot run it here (no sudo, or neither yay nor pacman).
+
+Environment: ARCH_UPDATE_RUN_DIR, ARCH_UPDATE_RUN_PACMAN_LOG,
+ARCH_UPDATE_RUN_DB_LOCK, and ARCH_UPDATES_CACHE_DIR and ARCH_UPDATES_TTL as in
+arch-updates.
+"""
+
+import argparse
+import codecs
+import fcntl
+import json
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import socket
+import struct
+import sys
+import termios
+import time
+
+ENV = os.environ
+HERE = os.path.dirname(os.path.abspath(__file__))
+RUNTIME = ENV.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+RUN_DIR = ENV.get("ARCH_UPDATE_RUN_DIR") or f"{RUNTIME}/arch-update-run"
+STATE_FILE = f"{RUN_DIR}/state.json"
+OUTPUT_FILE = f"{RUN_DIR}/output.txt"
+SOCKET_FILE = f"{RUN_DIR}/socket"
+PACMAN_LOG = ENV.get("ARCH_UPDATE_RUN_PACMAN_LOG", "/var/log/pacman.log")
+DB_LOCK = ENV.get("ARCH_UPDATE_RUN_DB_LOCK", "/var/lib/pacman/db.lck")
+CACHE_DIR = ENV.get("ARCH_UPDATES_CACHE_DIR") or (
+    (ENV.get("XDG_CACHE_HOME") or ENV.get("HOME", "") + "/.cache") + "/arch-updates")
+
+# sudo gives up after three wrong passwords, but yay --sudoloop starts it again
+# forever, and Arch locks the account after three.
+MAX_TRIES = 3
+PUBLISH_GAP = 0.1
+MAX_OUTPUT_LINES = 50_000
+
+ESCAPES = re.compile(r"\x1b\][^\x1b\x07]*(?:\x1b\\|\x07)|\x1b[\[(][0-9;?]*[A-Za-z]")
+# A row of pacman's own table: "extra/name  old  new  net-size  download-size".
+TABLE_ROW = re.compile(r"^[a-z0-9-]+/(\S+)\s+(\S+)(?:\s+(\S+))?\s+-?[\d.]+ [KMG]iB")
+LOG_ROW = re.compile(
+    r"\[ALPM\] (upgraded|installed|reinstalled|downgraded|removed) (\S+) \((.*)\)$")
+# Errors that packages print from their install scripts and that pacman ignores.
+HARMLESS = re.compile(
+    r"command failed to execute correctly|not been booted with systemd|gdb-add-index")
+CONFLICT = re.compile(r":: (\S+?)-[^-\s]+-[^-\s]+ and (\S+?)-[^-\s]+-[^-\s]+ are in conflict")
+
+
+def packages(count):
+    return "1 package" if count == 1 else f"{count} packages"
+
+
+class Run:
+    """What the shell shows. feed() takes terminal text, log() takes
+    pacman.log lines, finish() decides the result."""
+
+    def __init__(self, pending, scope):
+        self.packages = [
+            {"name": p["name"], "old": p["old"], "new": p["new"], "state": "waiting"}
+            for p in pending if scope in ("both", p["source"])]
+        self.index = {p["name"]: i for i, p in enumerate(self.packages)}
+        self.scope = scope
+        self.phase = "start"
+        self.step = "Starting"
+        self.asking = False
+        self.attempt = 0
+        self.auth_error = ""
+        self.downloaded = 0
+        self.exit = None
+        self.result = ""
+        self.why = ""
+        self.errors = []
+        self.started = time.time()
+        self.ended = 0
+        self.cancelling = False
+        self.locked_out = False
+        self.interrupted = False
+        self.partial = ""
+        self.in_table = False
+
+    def package(self, name, **fields):
+        if name not in self.index:
+            self.index[name] = len(self.packages)
+            self.packages.append({"name": name, "old": "", "new": "", "state": "waiting"})
+        row = self.packages[self.index[name]]
+        row.update(fields)
+        return row
+
+    def feed(self, text):
+        # Only a whole line is cleaned: one read can end inside a colour code.
+        *lines, self.partial = (self.partial + text).split("\n")
+        lines = [ESCAPES.sub("", line).replace("\r", "").rstrip() for line in lines]
+        lines = [line for line in lines if line]
+        for line in lines:
+            self.line(line)
+        return lines
+
+    def line(self, line):
+        if m := re.match(r"^ (\S+) downloading\.\.\.$", line):
+            # Package files are name-version-release-arch; the databases that
+            # pacman fetches the same way are not.
+            if m[1].count("-") >= 3:
+                self.at("download", "Downloading " + m[1].rsplit("-", 3)[0])
+                self.downloaded += 1
+        elif m := re.match(r"^(?:upgrading|installing|reinstalling|downgrading) (\S+)\.\.\.$", line):
+            self.at("install", "Installing " + m[1])
+            row = self.package(m[1])
+            # pacman.log can be read before the screen, and it wins.
+            if row["state"] == "waiting":
+                row["state"] = "working"
+        elif re.match(r"^Packages? \(\d+\)", line):
+            # The table also names new dependencies, so the total is right
+            # before the first package installs.
+            self.in_table = True
+        elif "Total Download Size" in line or "Total Installed Size" in line:
+            self.in_table = False
+        elif self.in_table and (m := TABLE_ROW.match(line)):
+            self.package(m[1], old=m[2] if m[3] else "", new=m[3] or m[2])
+        elif "Synchronizing package databases" in line:
+            self.at("sync", "Checking the package servers")
+        elif "Retrieving packages" in line:
+            self.at("download", "Downloading packages")
+        elif "Processing package changes" in line:
+            self.at("install", "Installing")
+        elif re.match(r"^checking (keyring|package integrity|for file conflicts)", line):
+            self.step = line.rstrip(".").capitalize()
+        elif "Running post-transaction hooks" in line:
+            self.at("finish", "Finishing up")
+        elif m := re.match(r"^==> Making package: (\S+)", line):
+            self.at("build", "Building " + m[1])
+        elif "Interrupt signal received" in line:
+            self.interrupted = True
+
+        if "incorrect password attempts" in line:
+            self.locked_out = True
+        if (line.startswith("error: ") and not HARMLESS.search(line)
+                or re.match(r"^ -> error", line) or "are in conflict" in line):
+            self.errors.append(line.strip())
+
+    def at(self, phase, step):
+        self.phase = phase
+        self.step = step
+        self.attempt = 0
+
+    def log(self, line):
+        if "transaction interrupted" in line:
+            self.interrupted = True
+        if not (m := LOG_ROW.search(line)):
+            return
+        action, name, version = m.groups()
+        old, _, new = version.rpartition(" -> ")
+        self.package(name, old=old, new=new, state="removed" if action == "removed" else "done")
+
+    def ask(self):
+        """sudo wants a password. False once the tries are used up."""
+        self.attempt += 1
+        if self.attempt > MAX_TRIES:
+            self.locked_out = True
+            return False
+        self.asking = True
+        self.phase = "auth"
+        self.step = "Waiting for your password"
+        self.auth_error = ("" if self.attempt == 1 else "That password was wrong."
+                           if self.attempt < MAX_TRIES else
+                           "Wrong again. One more wrong try can lock your account for 10 minutes.")
+        return True
+
+    def answered(self):
+        self.asking = False
+        self.auth_error = ""
+        self.step = "Checking the password"
+
+    def cancel(self):
+        self.cancelling = True
+        self.asking = False
+        self.step = "Stopping"
+
+    def done(self):
+        return sum(p["state"] in ("done", "removed") for p in self.packages)
+
+    def finish(self, code):
+        self.exit = code
+        self.ended = time.time()
+        self.asking = False
+        for p in self.packages:
+            if p["state"] == "working":
+                p["state"] = "waiting"
+        done = self.done()
+        left = sum(p["state"] == "waiting" for p in self.packages)
+        kept = ("Nothing was changed." if done == 0
+                else f"{packages(done)} updated before that.")
+        if self.locked_out:
+            self.result = "fail"
+            self.why = (f"The password was wrong {MAX_TRIES} times. {kept} "
+                        "Your account may be locked for 10 minutes.")
+        elif self.cancelling or self.interrupted:
+            self.result = "cancel"
+            self.why = "You stopped it. " + (
+                kept if done == 0 else
+                f"{done} updated, {left} still waiting. Run it again to finish.")
+        elif code != 0:
+            self.result = "fail"
+            self.why = f"{self.reason()} {kept}"
+        else:
+            self.result = "ok"
+            self.why = f"{packages(done)} updated." + (
+                f" {left} left for next time." if left else "")
+        self.phase = "done"
+        self.step = {"ok": "Finished", "fail": "Update failed", "cancel": "Stopped"}[self.result]
+
+    def reason(self):
+        errors = "\n".join(self.errors)
+        if m := CONFLICT.search(errors):
+            return f"{m[1]} and {m[2]} cannot be installed together."
+        if re.search(r"synchronize all databases|failed retrieving", errors):
+            return "The package server could not be reached."
+        return "The update tool reported an error."
+
+    def as_json(self):
+        return {
+            "phase": self.phase, "scope": self.scope, "step": self.step,
+            "auth": {"needed": self.asking, "error": self.auth_error},
+            "cancelling": self.cancelling, "downloaded": self.downloaded,
+            "done": self.done(), "total": len(self.packages),
+            "result": self.result, "why": self.why, "exit": self.exit,
+            "errors": self.errors[-4:], "started": self.started, "ended": self.ended,
+            "packages": self.packages,
+        }
+
+
+def write_json(path, value):
+    with open(path + ".tmp", "w") as f:
+        json.dump(value, f)
+    os.replace(path + ".tmp", path)
+
+
+def read_count():
+    """The last count from arch-updates, or None."""
+    try:
+        with open(CACHE_DIR + "/count.json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def settle_count(run):
+    """Take the finished packages out of the cached count. The bar then shows
+    what is left without asking the AUR again right after yay did."""
+    count = read_count() or {}
+    if ENV.get("ARCH_UPDATES_TTL", "600") == "0" or "packages" not in count:
+        return
+    finished = {p["name"] for p in run.packages if p["state"] in ("done", "removed")}
+    left = [p for p in count["packages"] if p["name"] not in finished]
+    repo = sum(p["source"] == "repo" for p in left)
+    try:
+        write_json(CACHE_DIR + "/count.json",
+                   {"repo": repo, "aur": len(left) - repo, "total": len(left), "packages": left})
+        for name, value in (("last-attempt", int(time.time())), ("last-status", 0)):
+            with open(f"{CACHE_DIR}/{name}", "w") as f:
+                f.write(str(value))
+    except OSError:
+        pass  # an old count on the bar is fine, a lost update result is not
+
+
+def update_command(scope):
+    """The command to run, or None when this machine cannot run it here."""
+    if not shutil.which("sudo"):
+        return None
+    sudo = HERE + "/arch-update-sudo"
+    if shutil.which("yay"):
+        # Unattended, as arch-updates explains: --noconfirm never agrees to
+        # remove a conflicting package, so a conflict stops the update.
+        action = {"both": ["-Syu"], "repo": ["-Syu", "--repo"], "aur": ["-Sua"]}[scope]
+        return ["yay", *action, "--noconfirm", "--noremovemake",
+                "--answerclean", "None", "--answerdiff", "None", "--answeredit", "None",
+                "--sudo", sudo, "--sudoloop"]
+    if shutil.which("pacman") and scope != "aur":
+        return [sudo, "pacman", "-Syu", "--noconfirm"]
+    return None
+
+
+class Session:
+    """The running update: its terminal, its socket and pacman.log."""
+
+    def __init__(self, run, command, server):
+        self.run = run
+        self.server = server
+        self.asker = None
+        self.clients = {}
+        self.stopping_since = 0
+        self.output_lines = 0
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.output = open(OUTPUT_FILE, "w")
+        self.pacman_log = open(PACMAN_LOG, errors="replace")
+        self.pacman_log.seek(0, os.SEEK_END)
+        self.log_partial = ""
+        self.pid, self.terminal = pty.fork()
+        if self.pid == 0:
+            ENV.update(SUDO_ASKPASS=HERE + "/arch-update-askpass",
+                       ARCH_UPDATE_RUN_SOCKET=SOCKET_FILE,
+                       LC_ALL="C.UTF-8", TERM="xterm-256color")
+            os.execvp(command[0], command)
+        fcntl.ioctl(self.terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
+
+    def stop(self):
+        try:
+            os.write(self.terminal, b"\x03")
+        except OSError:
+            pass
+        self.stopping_since = self.stopping_since or time.time()
+
+    def drop(self, client):
+        if client in self.clients:
+            del self.clients[client]
+            client.close()
+        if client is self.asker:
+            self.asker = None
+
+    def command(self, client, message):
+        cmd = message.get("cmd")
+        if cmd == "ask":
+            if self.run.ask():
+                self.asker = client
+            else:
+                self.drop(client)
+                self.stop()
+        elif cmd == "password" and self.asker:
+            asker, self.asker = self.asker, None
+            asker.sendall((json.dumps({"password": message.get("password", "")}) + "\n").encode())
+            self.run.answered()
+        elif cmd == "cancel":
+            self.run.cancel()
+            if self.asker:
+                self.drop(self.asker)
+            self.stop()
+
+    def receive(self, client):
+        data = client.recv(65536)
+        if not data:
+            self.drop(client)
+            return
+        *lines, self.clients[client] = (self.clients[client] + data).split(b"\n")
+        for line in lines:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                self.command(client, message)
+            if client not in self.clients:
+                return
+
+    def read_terminal(self):
+        try:
+            data = os.read(self.terminal, 65536)
+        except OSError:
+            data = b""
+        lines = self.run.feed(self.decoder.decode(data))
+        if self.output_lines < MAX_OUTPUT_LINES:
+            self.output.writelines(line + "\n" for line in lines)
+            self.output.flush()
+            self.output_lines += len(lines)
+        return bool(data)
+
+    def read_log(self):
+        changed = False
+        while text := self.pacman_log.readline():
+            self.log_partial += text
+            if self.log_partial.endswith("\n"):
+                self.run.log(self.log_partial.rstrip())
+                self.log_partial = ""
+                changed = True
+        return changed
+
+    def loop(self):
+        alive = True
+        published = 0
+        dirty = False
+        while alive:
+            ready, _, _ = select.select(
+                [self.terminal, self.server, *self.clients], [], [], PUBLISH_GAP)
+            if self.terminal in ready:
+                alive = self.read_terminal()
+            if self.server in ready:
+                self.clients[self.server.accept()[0]] = b""
+            for client in ready:
+                if client in self.clients:
+                    self.receive(client)
+            dirty = self.read_log() or bool(ready) or dirty
+            if self.run.locked_out and not self.stopping_since:
+                self.stop()
+            # yay goes on to the AUR part after a stopped pacman, and asks for
+            # a password forever. End it, but never while pacman holds its lock.
+            if (self.stopping_since and time.time() - self.stopping_since > 1
+                    and not os.path.exists(DB_LOCK)):
+                os.kill(self.pid, signal.SIGTERM)
+            if dirty and time.time() - published > PUBLISH_GAP:
+                write_json(STATE_FILE, self.run.as_json())
+                published = time.time()
+                dirty = False
+        _, status = os.waitpid(self.pid, 0)
+        self.read_log()
+        self.run.finish(os.waitstatus_to_exitcode(status))
+
+
+def listen():
+    if os.path.exists(SOCKET_FILE):
+        os.unlink(SOCKET_FILE)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(SOCKET_FILE)
+    server.listen(4)
+    return server
+
+
+def detach():
+    """Leave the shell's session, so that closing the shell cannot end us."""
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    null = os.open("/dev/null", os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+
+
+def start(scope, dry_run):
+    command = update_command(scope)
+    if command is None:
+        print("arch-update-run: needs sudo, and yay or pacman", file=sys.stderr)
+        return 3
+    run = Run((read_count() or {}).get("packages", []), scope)
+    if dry_run:
+        print(" ".join(command))
+        print(packages(len(run.packages)) + " waiting")
+        return 0
+    os.umask(0o077)
+    os.makedirs(RUN_DIR, exist_ok=True)
+    lock = open(RUN_DIR + "/lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("arch-update-run: an update is already running", file=sys.stderr)
+        return 4
+    # Before the first state file: a shell that reads "running" and gets no
+    # answer here takes the run for a dead one.
+    server = listen()
+    write_json(STATE_FILE, run.as_json())
+    detach()
+    try:
+        Session(run, command, server).loop()
+    except Exception as error:  # the panel must never wait for a run that is gone
+        run.errors.append(f"arch-update-run: {error}")
+        run.finish(1)
+    settle_count(run)
+    write_json(STATE_FILE, run.as_json())
+    os.unlink(SOCKET_FILE)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    start_parser = commands.add_parser("start")
+    start_parser.add_argument("--scope", choices=["both", "repo", "aur"], default="both")
+    start_parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    return start(args.scope, args.dry_run)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

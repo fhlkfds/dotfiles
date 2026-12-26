@@ -1,6 +1,10 @@
 //@ pragma UseQApplication
-// Tray menus (SystemTrayWidget) are platform menus, which Quickshell can only
-// open when it runs as a QApplication. Pragmas must come first in the file.
+//@ pragma Env QSG_RHI_DISABLE_DISK_CACHE = 1
+// UseQApplication: tray menus (SystemTrayWidget) are platform menus, which
+// Quickshell can only open when it runs as a QApplication.
+// Env: Qt otherwise saves its drawing cache every time a menu closes and waits
+// for the disk, which freezes the whole shell when the disk is busy.
+// Pragmas must come first in the file.
 import Quickshell
 import Quickshell.Hyprland
 import QtQuick

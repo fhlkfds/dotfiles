@@ -11,7 +11,7 @@ import QtQuick
 Singleton {
   id: root
 
-  // Location: a city picked on the dashboard weather tab wins, and one saved
+  // Location: a city picked on the dashboard weather card wins, and one saved
   // there with "Set as default" wins on every boot. Otherwise the night-light
   // state file: location-detect.service fills it from the IP address at each
   // login, and the night-light panel (Super+Shift+N) can set it by hand.

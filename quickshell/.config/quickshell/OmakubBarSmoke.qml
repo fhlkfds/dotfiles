@@ -37,26 +37,44 @@ FloatingWindow {
 
       AppLauncher {}
       WindowsVmIcon {}
+    }
+
+    BarIsland {
+      id: controlsIsland
+      anchors.verticalCenter: parent.verticalCenter
+
+      ModeIndicators { screenName: "fixture" }
+      NightIcon { screenName: "fixture" }
       BluetoothIcon { screenName: "fixture" }
       NetworkIcon { screenName: "fixture" }
       AudioIcon { screenName: "fixture" }
       BatteryIcon {}
-    }
-
-    BarIsland {
-      id: powerIsland
-      anchors.verticalCenter: parent.verticalCenter
-      implicitWidth: Theme.barIslandHeight
-
-      IconButton {
-        anchors.verticalCenter: parent.verticalCenter
-        bordered: false
+      BarButton {
+        id: powerButton
         glyph: String.fromCodePoint(0xf0425)
       }
     }
   }
 
-  Component.onCompleted: {
+  // The pinned apps come from a file, so their island starts empty and has to
+  // grow into place once they load.
+  property bool trayStartedEmpty: false
+  property int waited: 0
+  Component.onCompleted: trayStartedEmpty = trayIsland.width === 0
+
+  Timer {
+    interval: 50
+    repeat: true
+    running: true
+    onTriggered: {
+      window.waited++
+      if (trayIsland.width === 0 && window.waited < 40) return
+      stop()
+      window.runChecks()
+    }
+  }
+
+  function runChecks() {
     let failures = 0
     let checks = 0
     function check(label, ok) {
@@ -70,24 +88,22 @@ FloatingWindow {
           leftIsland.height === Theme.barIslandHeight)
     check("island is sized to its modules",
           leftIsland.width > Theme.barIslandPadding * 2)
-    check("tray island is sized to its modules",
+    check("an island with no modules yet takes no room", window.trayStartedEmpty)
+    check("tray island is sized to its modules once they load",
           trayIsland.width > Theme.barIslandPadding * 2)
-    check("power island is circular",
-          powerIsland.width === powerIsland.height)
+    check("controls island is sized to its modules",
+          controlsIsland.width > Theme.barIslandPadding * 2)
+    // The top row of the screen must click, so modules fill the bar's height
+    // and not just the capsule's.
+    check("a module is as tall as the bar",
+          powerButton.height === Theme.barHeight)
     check("reserved strip clears the island on both sides",
           Theme.barHeight === Theme.barIslandHeight + Theme.barGap * 2)
 
-    // A rotated 1920x1080 output gives a 1080px bar, which does not fit three
-    // island groups at full scale. The scale curve, not the layout, is what
-    // keeps them apart.
-    check("a wide bar gets the full content scale",
-          Theme.barScaleFor(1920) === 1.25)
-    check("a rotated monitor's 1080px bar scales down to fit",
-          Theme.barScaleFor(1080) < 1.2 && Theme.barScaleFor(1080) > 1.0)
-    check("scale never collapses on a very narrow bar",
-          Theme.barScaleFor(300) === 0.85)
-    check("scale is monotonic in width",
-          Theme.barScaleFor(900) < Theme.barScaleFor(1080))
+    // A rotated 1920x1080 output gives a 1080px bar, which has no room for
+    // every word.
+    check("a wide bar shows every word", !Theme.barTight(1920))
+    check("a rotated monitor's 1080px bar drops words", Theme.barTight(1080))
 
     console.log("assertions: " + checks)
     if (failures === 0) console.log("omakub bar smoke: ok")

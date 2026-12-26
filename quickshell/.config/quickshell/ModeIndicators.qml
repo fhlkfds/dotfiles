@@ -1,75 +1,57 @@
 import QtQuick
 
-Item {
+// Desktop modes on the bar. Always there, because the Modes menu hangs off it.
+// With nothing switched on it is one plain glyph; each mode that is on shows
+// its own glyph in the accent colour. Night light has a button of its own, so
+// it only shows here when it fails.
+BarButton {
   id: root
   required property string screenName
-  property real barScale: 1.0
-  function s(n) { return Theme.fs(n * root.barScale) }
 
+  // The automatic screensaver is normally on, so it is news when it is off.
   readonly property var activeModes: ModesState.modes.filter(mode =>
-    (mode.name === "screensaver-auto" ? !mode.observed : mode.observed) || mode.error)
+    mode.error
+    || (mode.name === "screensaver-auto" ? !mode.observed
+        : mode.name !== "night-light" && mode.observed))
+  readonly property bool broken: ModesState.lastError !== ""
 
-  visible: activeModes.length > 0 || ModesState.lastError !== ""
-  implicitWidth: row.implicitWidth
-  implicitHeight: row.implicitHeight
+  glyph: root.activeModes.length === 0 ? String.fromCodePoint(0xf0f2e) : ""
+  tint: root.broken ? Theme.barWarn : Theme.barInk
+  open: ModesState.panelVisible && ModesState.panelScreen === root.screenName
+  onClicked: ModesState.togglePanel(root.screenName)
 
-  Row {
-    id: row
-    spacing: root.s(2)
+  Repeater {
+    model: root.activeModes
+    Row {
+      id: mode
+      required property var modelData
+      readonly property var meta: ModesState.metadata[modelData.name]
+      readonly property color tint: modelData.error ? Theme.barWarn : Theme.barAccent
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Theme.fs(4)
 
-    Repeater {
-      model: root.activeModes
-      Rectangle {
-        id: pill
-        required property var modelData
-        readonly property var meta: ModesState.metadata[modelData.name]
-        width: content.implicitWidth + root.s(14)
-        height: content.implicitHeight + root.s(6)
-        radius: Theme.radiusCell
-        color: modelData.error ? Theme.critical : Theme.accent
-        Row {
-          id: content
-          anchors.centerIn: parent
-          spacing: root.s(4)
-          Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: pill.meta.glyph
-            font.family: Theme.glyphFamily
-            font.pixelSize: root.s(15)
-            color: Theme.onAccent
-          }
-          Text {
-            anchors.verticalCenter: parent.verticalCenter
-            visible: text !== ""
-            text: pill.meta.badge || ""
-            font.family: Theme.uiFamily
-            font.bold: true
-            font.pixelSize: root.s(12)
-            color: Theme.onAccent
-          }
-        }
-      }
-    }
-
-    Rectangle {
-      visible: ModesState.lastError !== ""
-      width: errorGlyph.implicitWidth + root.s(14)
-      height: errorGlyph.implicitHeight + root.s(6)
-      radius: Theme.radiusCell
-      color: Theme.critical
       Text {
-        id: errorGlyph
-        anchors.centerIn: parent
-        text: "!"
-        font.bold: true
-        font.pixelSize: root.s(14)
-        color: Theme.onAccent
+        anchors.verticalCenter: parent.verticalCenter
+        text: mode.meta.glyph
+        color: mode.tint
+        font.family: Theme.glyphFamily
+        font.pixelSize: Theme.fs(16)
+      }
+      MenuText {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: text !== ""
+        text: mode.meta.badge || ""
+        strong: true
+        color: mode.tint
       }
     }
   }
 
-  MouseArea {
-    anchors.fill: parent
-    onClicked: ModesState.togglePanel(root.screenName)
+  MenuText {
+    anchors.verticalCenter: parent.verticalCenter
+    visible: root.broken
+    text: "!"
+    strong: true
+    color: Theme.barWarn
   }
 }

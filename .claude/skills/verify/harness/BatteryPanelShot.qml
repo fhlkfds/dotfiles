@@ -49,7 +49,7 @@ Scope {
       id: barStrip
       anchors.fill: parent
       color: Theme.bg
-      BatteryIcon { id: icon; anchors.centerIn: parent; barScale: 1.25 }
+      BatteryIcon { id: icon; anchors.centerIn: parent }
     }
   }
 
