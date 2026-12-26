@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 picker="$repo_root/hypr/.local/bin/hypr-wallpaper-picker"
 test_root="$(mktemp -d -t hypr-wallpaper-picker-test.XXXXXX)"
-trap 'rm -rf -- "$test_root"' EXIT
+trap 'chmod -R u+rwx -- "$test_root" 2>/dev/null; rm -rf -- "$test_root"' EXIT
 
 # shellcheck source=/dev/null
 source "$picker"
@@ -70,6 +70,128 @@ fi
 
 HYPR_WALLPAPER_DIR="$wallpaper_dir" "$picker" index > "$test_root/cli-index.json"
 assert_eq 5 "$(jq '.items | length' "$test_root/cli-index.json")"
+
+# `index --paths` lists the same files in the same order as `index`, as one
+# compact JSON array of paths. Names the shell would mangle must survive.
+paths_root="$test_root/paths"
+mkdir -p "$paths_root/Sub Dir" "$paths_root/Ünï" "$paths_root/dir.jpg" "$paths_root/elsewhere"
+for name in 'Zebra.PNG' 'apple.jpg' 'Éclair.jpg' '_under.png' 'a b.jpg' 'a-b.jpg' 'a.b.jpg' \
+    'q"uote.jpg' 'back\slash.png' 'tab	here.jpg' $'bell\a.jpg' $'esc\e[0m.png' \
+    $'del\x7f.jpg' $'cr\rname.png' $'ff\fname.jpg' '雪 景色.png' '😀.jpg' '-dash.jpg' \
+    '.hidden.jpg' 'Sub Dir/in sub.jpg' 'Ünï/ü.png' 'notes.txt' 'photo.jpeg' 'pic.jpg.part'; do
+    printf x > "$paths_root/$name"
+done
+printf x > "$paths_root/elsewhere/target.png"
+ln -s elsewhere/target.png "$paths_root/linked-file.png"
+ln -s elsewhere "$paths_root/linked-dir"
+ln -s missing.png "$paths_root/broken.png"
+printf x > "$paths_root/$(printf 'bad\377utf8.jpg')"
+
+# The picker runs as a program here, so notify-send must be a stand-in on PATH
+# and never the real one.
+mkdir -p "$test_root/stubbin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/notifications"\n' "$test_root" > "$test_root/stubbin/notify-send"
+chmod +x "$test_root/stubbin/notify-send"
+legacy_items() { PATH="$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$1" "$picker" index 2>/dev/null; }
+new_paths() { PATH="$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$1" "$picker" index --paths 2>/dev/null; }
+
+# A folder the user cannot read is skipped by both, without failing the listing.
+mkdir "$paths_root/locked"
+printf x > "$paths_root/locked/hidden.jpg"
+chmod 000 "$paths_root/locked"
+
+: > "$test_root/notifications"
+legacy_items "$paths_root" > "$test_root/legacy.json"
+new_paths "$paths_root" > "$test_root/paths.json"
+paths_count="$(jq 'length' "$test_root/paths.json")"
+assert_eq "$(jq '.items | length' "$test_root/legacy.json")" "$paths_count"
+((paths_count >= 25)) || fail "expected the weird-name fixture, got $paths_count paths"
+# Same files, same order, same names. Invalid UTF-8 is compared after decoding.
+python3 -I - "$test_root/legacy.json" "$test_root/paths.json" <<'PY' || fail "index --paths differs from index"
+import json, sys
+legacy = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "replace"))["items"]
+paths = json.loads(open(sys.argv[2], "rb").read().decode("utf-8", "replace"))
+assert [i["path"] for i in legacy] == paths, "paths or order differ"
+assert [i["name"] for i in legacy] == [p.rsplit("/", 1)[-1] for p in paths], "names differ"
+assert all(i["slug"] == i["path"] == i["wallpaper"] for i in legacy)
+PY
+for needle in 'q"uote.jpg' 'back\slash.png' $'del\x7f.jpg' 'dir.jpg'; do
+    if [[ "$needle" == dir.jpg ]]; then
+        ! jq -e --arg n "$needle" 'any(.[]; endswith("/" + $n))' "$test_root/paths.json" >/dev/null || \
+            fail "a folder named dir.jpg was listed"
+    else
+        jq -e --arg n "$needle" 'any(.[]; endswith("/" + $n))' "$test_root/paths.json" >/dev/null || \
+            fail "[$needle] was not listed"
+    fi
+done
+jq -e 'any(.[]; endswith("/linked-dir/target.png")) and any(.[]; endswith("/linked-file.png"))' \
+    "$test_root/paths.json" >/dev/null || fail "symlinked files and folders were not followed"
+jq -e 'any(.[]; endswith("/broken.png")) | not' "$test_root/paths.json" >/dev/null || \
+    fail "a broken symlink was listed"
+[[ ! -s "$test_root/notifications" ]] || fail "a non-empty library notified"
+assert_eq 1 "$(wc -l < "$test_root/paths.json")"
+# The shell's own parser reads it back, with no stray bytes.
+if command -v node >/dev/null 2>&1; then
+    node -e '
+      const fs = require("fs")
+      const paths = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+      const legacy = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).items
+      if (JSON.stringify(paths) !== JSON.stringify(legacy.map(i => i.path))) process.exit(1)
+    ' "$test_root/paths.json" "$test_root/legacy.json" || \
+        fail "node did not read index --paths the way jq reads index"
+else
+    printf 'skip: node not installed, index --paths not parsed with JSON.parse\n'
+fi
+chmod 755 "$paths_root/locked"
+
+# A symlinked library root, as in a synced ~/Pictures/Wallpapers.
+ln -s paths "$test_root/Wall-link"
+assert_eq "$(new_paths "$paths_root" | jq -c 'map(sub("^'"$paths_root"'"; ""))')" \
+    "$(new_paths "$test_root/Wall-link" | jq -c 'map(sub("^'"$test_root"'/Wall-link"; ""))')"
+
+# Empty and missing folders: an empty list and a notification, exit 0, like index.
+mkdir "$test_root/empty-lib"
+for dir in "$test_root/empty-lib" "$test_root/no-such-dir"; do
+    : > "$test_root/notifications"
+    out="$(new_paths "$dir")" || fail "index --paths failed on $dir"
+    assert_eq '[]' "$out"
+    assert_contains "$test_root/notifications" "No JPG or PNG wallpapers found"
+    assert_eq '[]' "$(legacy_items "$dir" | jq -c '.items')"
+done
+
+# A big library of non-ASCII names. `index` pipes through `jq -Rs`, which reads
+# its input in chunks and can split a multi-byte character at a chunk edge, so
+# a name comes out with U+FFFD in it. `index --paths` must keep every name whole.
+big_root="$test_root/big"
+mkdir -p "$big_root"
+python3 -I - "$big_root" <<'PY'
+import sys
+for i in range(3000):
+    open(f"{sys.argv[1]}/雪景色-{i:04d}-山川-{'ü' * (i % 7)}.jpg", "w").close()
+PY
+big_paths="$(new_paths "$big_root")"
+assert_eq 3000 "$(jq 'length' <<< "$big_paths")"
+assert_eq 0 "$(jq '[.[] | select(contains("\ufffd"))] | length' <<< "$big_paths")"
+assert_eq "$(find "$big_root" -type f | LC_ALL=C sort | md5sum)" \
+    "$(jq -r '.[]' <<< "$big_paths" | LC_ALL=C sort | md5sum)"
+
+# Arguments: --paths is the only option, and the plain index is unchanged.
+for bad in "index --path" "index --paths extra" "index extra"; do
+    # shellcheck disable=SC2086
+    if "$picker" $bad >/dev/null 2>&1; then fail "[$bad] should be a usage error"; fi
+    # shellcheck disable=SC2086
+    "$picker" $bad >/dev/null 2>&1 || assert_eq 2 "$?"
+done
+
+# A failing stage is an error, not a silent empty list; the next run recovers.
+mkdir -p "$test_root/failbin"
+printf '#!/bin/sh\nexit 1\n' > "$test_root/failbin/sed"
+chmod +x "$test_root/failbin/sed"
+if out="$(PATH="$test_root/failbin:$test_root/stubbin:$PATH" HYPR_WALLPAPER_DIR="$paths_root" "$picker" index --paths 2>/dev/null)"; then
+    fail "a failing serializer was reported as success"
+fi
+assert_eq '' "$out"
+assert_eq "$(legacy_items "$paths_root" | jq '.items | length')" "$(new_paths "$paths_root" | jq 'length')"
 
 cat > "$test_root/wallhaven.json" <<'JSON'
 {"data":[{"id":"abc123","path":"https://w.wallhaven.cc/full/ab/wallhaven-abc123.png","thumbs":{"large":"https://th.wallhaven.cc/lg/ab/abc123.jpg"},"resolution":"2560x1440"}],"meta":{"current_page":1,"last_page":2}}

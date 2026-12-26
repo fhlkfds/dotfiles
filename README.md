@@ -389,8 +389,16 @@ contagion, for when the model outlines a building or a bridge. Maps are cached
 in `~/.cache/wallfx`. `quickshell ipc call wallfx stats` reports the frame
 rate of the last transition.
 
-Validate with `bash tests/wallpaper-fx.test.sh`, `python3 tests/wallfx.test.py`
-and `bash tests/hypr-wallpaper-picker.test.sh`.
+The picker lists local wallpapers (JPG and PNG, symlinks followed, sorted
+ignoring case) two ways. `hypr-wallpaper-picker index` prints one JSON object
+per file, as before. `index --paths` prints the same files in the same order
+as one compact JSON array of paths, a quarter of the text or less. The shell asks for
+that form, derives each name from its path, and keeps the list it already has
+when the text is unchanged.
+
+Validate with `bash tests/wallpaper-fx.test.sh`, `python3 tests/wallfx.test.py`,
+`bash tests/hypr-wallpaper-picker.test.sh` and `bash tests/wallpaper-state.test.sh`
+(the last needs `qml`, from `qt6-declarative`, and skips without it).
 
 ## Network speed test
 
