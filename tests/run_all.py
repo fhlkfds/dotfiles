@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Run every test in parallel; the engine behind tests/run-all.
 
-RUN_ALL_JOBS sets the worker count (default 4; 1 is serial). RUN_ALL_STRICT=1
+RUN_ALL_JOBS sets the worker count (default 2; 1 is serial). RUN_ALL_STRICT=1
 (CI) fails on any skip except headless ones: Quickshell UI, Wayland, Docker, the
-AUR-only Hyprvoice daemon, the 460 MB speech model. With QT_QPA_PLATFORM=offscreen
-the keybind palette's PanelWindow failure is forgiven (no desktop backend).
+AUR-only Hyprvoice daemon, the 460 MB speech model.
 Under GitHub Actions every log is printed in a group; otherwise only failures.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -20,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_SKIPS = re.compile(
     r'quickshell|Wayland|docker|hyprvoice not installed|real speech model', re.IGNORECASE)
 SLOW_FIRST = 'tests/voice-dictation.test.sh'  # about 60 s, so it overlaps everything else
-PANEL_TEST = ['python3', 'tests/keybinds-collector.test.py']
 
 
 def commands(root=ROOT):
@@ -61,46 +59,45 @@ def say(text=''):
     print(text, flush=True)
 
 
+def show(label, bad, output, seconds, github):
+    """Print one command's result as a single block, so parallel logs never mix."""
+    if github:
+        say(f'::group::{label}')
+    say(f'{"FAIL" if bad else "PASS"}  {label}  ({seconds:.0f}s)')
+    if bad or github:
+        say(output.rstrip('\n'))
+    if github:
+        say('::endgroup::')
+        if bad:
+            say(f'::error::{label}: failed or skipped a required check')
+
+
 def main(root=ROOT, tests=None):
     try:
-        jobs = int(os.environ.get('RUN_ALL_JOBS') or 4)
+        jobs = int(os.environ.get('RUN_ALL_JOBS') or 2)
     except ValueError:
         jobs = 0
     if jobs < 1:
         say('run-all: RUN_ALL_JOBS must be a whole number, at least 1')
         return 2
     strict = os.environ.get('RUN_ALL_STRICT') == '1'
-    offscreen = os.environ.get('QT_QPA_PLATFORM') == 'offscreen'
     github = os.environ.get('GITHUB_ACTIONS') == 'true'
     tests = commands(root) if tests is None else tests
-    started, skipped, failed, ran = time.monotonic(), [], [], 0
+    started, skipped, failed = time.monotonic(), [], []
     with tempfile.TemporaryDirectory(prefix='ra.') as scratch_dir:
         scratch = Path(scratch_dir)
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             try:
                 for future in as_completed([pool.submit(run, root, scratch, i, c) for i, c in enumerate(tests)]):
                     command, status, output, seconds = future.result()
-                    label, ran = ' '.join(command), ran + 1
+                    label = ' '.join(command)
                     skips = [line for line in output.splitlines() if line.startswith('skip:') or 'skipped=' in line]
                     blocked = [s for s in skips if strict and not ALLOWED_SKIPS.search(s)]
                     skipped += [(label, s, s in blocked) for s in skips]
-                    waived = offscreen and command == PANEL_TEST and 'No PanelWindow backend loaded.' in output
-                    if waived:  # the desktop backend is missing; only the exit status is forgiven
-                        skipped.append((label, 'skip: PanelWindow smoke needs a desktop backend', False))
-                    bad = (status != 0 and not waived) or bool(blocked)
+                    bad = status != 0 or bool(blocked)
                     if bad:
                         failed.append(label)
-                    show = bad or github
-                    if github:
-                        say(f'::group::{label}')
-                    say(f'{"FAIL" if bad else "PASS"}  {label}  ({seconds:.0f}s)')
-                    if show:
-                        say(output.rstrip('\n'))
-                    if github:
-                        say('::endgroup::')
-                    if github and (bad or waived):
-                        say(f'::{"error" if bad else "warning"}::{label}: '
-                            + ('failed or skipped a required check' if bad else 'PanelWindow smoke cannot run offscreen'))
+                    show(label, bad, output, seconds, github)
             except KeyboardInterrupt:  # a terminal's Ctrl+C also reaches the running tests
                 pool.shutdown(wait=False, cancel_futures=True)
                 return 130
@@ -112,8 +109,8 @@ def main(root=ROOT, tests=None):
         say(f'\n{len(failed)} failed:')
         for label in failed:
             say(f'  {label}')
-    say(f'\n{ran - len(failed)} passed, {len(failed)} failed, {ran} commands in {time.monotonic() - started:.0f}s')
-    return int(bool(failed) or ran != len(tests))
+    say(f'\n{len(tests) - len(failed)} passed, {len(failed)} failed, {len(tests)} commands in {time.monotonic() - started:.0f}s')
+    return int(bool(failed))
 
 
 if __name__ == '__main__':

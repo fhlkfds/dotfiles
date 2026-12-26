@@ -37,10 +37,10 @@ Preconditions:
   - `--- first 40 prioritized repository-fixture rows ---`, starting with
     `keybindings`, `application launcher`, `terminal`, `browser`.
 
-  The verdict is FAIL (exit 1) in the sandbox. The last step runs
-  `KeybindsSmoke.qml`, which stops with `No PanelWindow backend loaded`. The
-  steps before it are proven; report `palette-search` and `palette-panel` as
-  unverified.
+  Offscreen the last step runs `KeybindsSmoke.qml`, which checks the palette
+  state and prints `skip: Quickshell KeybindsPanel needs a desktop backend`
+  for the panel window. Report `palette-search` as proven and `palette-panel`
+  as unverified.
 - **Show that the collector's dry-run still asks Hyprland.** Run
   `$V run --label collector-dry-run -- hypr/.config/hypr/scripts/keybinds-collector --dry-run --limit 5`.
   Expect FAIL (exit 1). `calls.log` holds `hyprctl binds -j`, and stderr says
@@ -49,18 +49,16 @@ Preconditions:
   which the test above builds.
 - **Check the palette's search state.** Run
   `$V smoke Keybinds --expect 'ok: KeybindsState fixture build and search'`.
-  Expect FAIL: `Type KeybindsPanel unavailable … No PanelWindow backend
-  loaded`. It is unverified headless. The smoke builds the panel component
-  first, and that needs Wayland layer shell.
+  With `QT_QPA_PLATFORM=offscreen` it passes and prints the `skip:` line for
+  the panel. The panel itself is unverified headless, because it needs the
+  Wayland layer shell. Without offscreen the smoke also loads
+  `KeybindsPanel.qml` and fails if it does not compile.
 
 ## Gotchas
 
 - `--dry-run` on the collector means "don't write the cache". It doesn't
   mean "don't call Hyprland". Without `--binds-json` it runs `hyprctl binds -j`
   and, for the keymap, `hyprctl devices -j`.
-- `tests/run-all` waives the `No PanelWindow backend loaded` failure for this
-  test only, and only when `QT_QPA_PLATFORM=offscreen` (CI sets it). Locally
-  it doesn't unless you set that variable.
 - `qmllint` isn't installed on this machine, so the test prints
   `skip: qmllint is not installed`. The palette QML isn't linted.
 - A new keybinding description must match a rule in the ranking list, or it

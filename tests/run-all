@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run every test in the repository in parallel; exit non-zero if any fails.
 # The work happens in run_all.py, which this keeps callable as `bash tests/run-all`.
-# RUN_ALL_JOBS sets the worker count (default 4; 1 is serial). RUN_ALL_STRICT=1
+# RUN_ALL_JOBS sets the worker count (default 2; 1 is serial). RUN_ALL_STRICT=1
 # (set by CI) also fails on skipped checks, see run_all.py for the allowed ones.
 set -euo pipefail
 exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/run_all.py" "$@"

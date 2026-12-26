@@ -235,12 +235,16 @@ bind("SUPER + Q", "close window", hl.dsp.window.close())
         try:
             output, _ = smoke.communicate(timeout=5)
         except subprocess.TimeoutExpired:
-            smoke.terminate()
-            output, _ = smoke.communicate(timeout=5)
+            smoke.kill()
+            output, _ = smoke.communicate()
+            raise AssertionError("palette smoke did not exit: " + output)
         assert "ok: KeybindsState fixture build and search" in output, output
-        assert "FAIL:" not in output, output
-        if smoke.returncode not in (0, -15):
+        assert "FAIL" not in output, output
+        if smoke.returncode:
             raise subprocess.CalledProcessError(smoke.returncode, smoke.args, output)
+        for line in output.splitlines():
+            if "skip:" in line:  # Quickshell prefixes QML logs with its level
+                print(line[line.index("skip:"):])
         print("ok: Quickshell palette build/search smoke")
     else:
         print("skip: quickshell is not installed")

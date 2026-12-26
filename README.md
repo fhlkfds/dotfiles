@@ -659,7 +659,7 @@ recorded in `~/.local/state/dots/last-deployed`.
 and manual dispatch. In an Arch Linux container it checks source syntax,
 whitespace, changed shell scripts with ShellCheck, and the existing fixture
 tests. The fixture tests run through `tests/run-all` with `RUN_ALL_STRICT=1`;
-run `bash tests/run-all` to get the same suite locally. It runs four tests at
+run `bash tests/run-all` to get the same suite locally. It runs two tests at
 once (set `RUN_ALL_JOBS=1` for serial), starts the slowest first, and gives each
 test its own temporary and runtime directories. Checks that cannot run headless
 (Quickshell UI, Wayland, Docker) or need the AUR-only Hyprvoice daemon or the

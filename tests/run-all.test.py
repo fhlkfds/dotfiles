@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = spec_from_file_location('run_all', ROOT / 'tests/run_all.py')
 run_all = module_from_spec(spec)
 spec.loader.exec_module(run_all)
-CLEAN = dict.fromkeys(('RUN_ALL_STRICT', 'RUN_ALL_JOBS', 'QT_QPA_PLATFORM', 'GITHUB_ACTIONS'), '')
+CLEAN = dict.fromkeys(('RUN_ALL_STRICT', 'RUN_ALL_JOBS', 'GITHUB_ACTIONS'), '')
 
 
 class RunAllTests(unittest.TestCase):
@@ -54,21 +54,6 @@ class RunAllTests(unittest.TestCase):
         self.assertIn('NOT ALLOWED  bash odd.sh: skip: qmllint', out)
         self.assertIn('NOT ALLOWED  bash unit.sh: OK (skipped=2)', out)
         self.assertNotIn('NOT ALLOWED  bash headless.sh', out)
-
-    def test_panel_window_smoke_is_waived_only_offscreen_and_only_for_that_message(self):
-        path = self.root / run_all.PANEL_TEST[1]
-        path.parent.mkdir(parents=True)
-        path.write_text('print("FAIL x: No PanelWindow backend loaded.")\nraise SystemExit(1)\n')
-        self.assertEqual(self.suite([run_all.PANEL_TEST])[0], 1)
-        status, out = self.suite([run_all.PANEL_TEST], QT_QPA_PLATFORM='offscreen', RUN_ALL_STRICT='1')
-        self.assertEqual(status, 0, out)
-        self.assertIn('skip: PanelWindow smoke needs a desktop backend', out)
-        self.assertNotIn('NOT ALLOWED', out)
-        path.write_text('print("skip: qmllint is not installed\\nNo PanelWindow backend loaded.")\nraise SystemExit(1)\n')
-        status, out = self.suite([run_all.PANEL_TEST], QT_QPA_PLATFORM='offscreen', RUN_ALL_STRICT='1')
-        self.assertEqual(status, 1, 'an unrelated skip must not hide behind the waiver')
-        path.write_text('print("FAIL x: real breakage")\nraise SystemExit(1)\n')
-        self.assertEqual(self.suite([run_all.PANEL_TEST], QT_QPA_PLATFORM='offscreen')[0], 1)
 
     def test_jobs_run_in_parallel_and_each_gets_its_own_directories(self):
         # Each script waits for the other's marker, which only happens when both run at once.
