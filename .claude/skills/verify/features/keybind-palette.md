@@ -38,14 +38,16 @@ Preconditions:
   - `--- first 40 prioritized repository-fixture rows ---`, starting with
     `keybindings`, `application launcher`, `terminal`, `browser`.
 
-  The verdict is FAIL (exit 1) in the sandbox. The last step runs
-  `KeybindsSmoke.qml`, which stops with `No PanelWindow backend loaded`. The
-  steps before it are proven; report `palette-search` and `palette-panel` as
-  unverified.
+  Offscreen the last step runs `KeybindsSmoke.qml`, which checks the palette
+  state and prints `skip: Quickshell KeybindsPanel needs a desktop backend`
+  for the panel window. Report `palette-search` as proven and `palette-panel`
+  as unverified.
 - **Check the refresh path headless.** Quickshell is not needed: the test runs
   the real `KeybindsState.qml` under Qt's `qml` with stand-in `Quickshell`
   modules. Run `$V run --label keybinds-refresh -- bash tests/keybinds-refresh.test.sh`.
   Expect `ok: KeybindsState skips unchanged collector output (49 checks)`.
+  The verdict is the exit status: the smoke exits 42 only after all 49
+  assertions pass, so it also passes with Qt's log output muted.
   `skip: qml is not installed` means `palette-refresh` is unverified.
   `KEYBINDS_STATE_QML=<file>` points it at another copy, for an A/B.
 - **Show that the collector's dry-run still asks Hyprland.** Run
@@ -56,17 +58,16 @@ Preconditions:
   which the test above builds.
 - **Check the palette's search state.** Run
   `$V smoke Keybinds --expect 'ok: KeybindsState fixture build and search'`.
-  Expect FAIL: `Type KeybindsPanel unavailable … No PanelWindow backend
-  loaded`. It is unverified headless. The smoke builds the panel component
-  first, and that needs Wayland layer shell.
+  With `QT_QPA_PLATFORM=offscreen` it passes and prints the `skip:` line for
+  the panel. The panel itself is unverified headless, because it needs the
+  Wayland layer shell. Without offscreen the smoke also loads
+  `KeybindsPanel.qml` and fails if it does not compile.
 
 ## Gotchas
 
 - `--dry-run` on the collector means "don't write the cache". It doesn't
   mean "don't call Hyprland". Without `--binds-json` it runs `hyprctl binds -j`
   and, for the keymap, `hyprctl devices -j`.
-- CI waives the `No PanelWindow backend loaded` failure for this test only
-  (`.github/workflows/ci.yml:133`). Locally, `tests/run-all` doesn't.
 - `qmllint` isn't installed on this machine, so the test prints
   `skip: qmllint is not installed`. The palette QML isn't linted.
 - A new keybinding description must match a rule in the ranking list, or it

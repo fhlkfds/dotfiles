@@ -101,57 +101,11 @@ jobs:
           PY
       - name: Run fixture tests
         if: ${{ !cancelled() }}
+        env:
+          RUN_ALL_STRICT: "1"
         run: |
           chown -R ci:ci "$GITHUB_WORKSPACE"
-          runuser -u ci -- python3 - <<'PY'
-          from pathlib import Path
-          import os
-          import re
-          import subprocess
-
-          commands = [['bash', str(path)] for path in sorted(Path('tests').glob('*.test.sh'))]
-          commands += [['bash', 'setup/tests/test-setup.sh']]
-          commands += [['python3', str(path)] for path in sorted(Path('tests').glob('*.test.py'))
-                       if path.name != 'clipboard-pins.test.py']
-          commands += [
-              ['python3', 'tests/test_theme_generator.py'],
-              ['python3', '-m', 'unittest', 'discover', '-s',
-               'quickshell/.config/quickshell/notifications/tests', '-p', 'test_*.py'],
-              ['node', 'quickshell/.config/quickshell/notifications/tests/notification_logic.test.js'],
-          ]
-          failed = []
-          skipped = []
-          for command in commands:
-              label = ' '.join(command)
-              print(f'::group::{label}', flush=True)
-              result = subprocess.run(command, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, text=True)
-              print(result.stdout, end='')
-              print('::endgroup::', flush=True)
-              if (command == ['python3', 'tests/keybinds-collector.test.py']
-                      and os.environ.get('QT_QPA_PLATFORM') == 'offscreen'
-                      and 'No PanelWindow backend loaded.' in result.stdout):
-                  skipped.append(f'{label}: PanelWindow smoke needs a desktop backend')
-                  print(f'::warning::{label}: PanelWindow smoke cannot run offscreen')
-                  continue
-              unexpected_skip = False
-              for line in result.stdout.splitlines():
-                  if line.startswith('skip:') or 'skipped=' in line:
-                      skipped.append(f'{label}: {line}')
-                      # Hyprvoice is AUR-only, so its real-daemon test cannot run here.
-                      # The live-captions speech model is a 460 MB download.
-                      if not re.search(r'quickshell|Wayland|docker|hyprvoice not installed|real speech model',
-                                       line, re.IGNORECASE):
-                          unexpected_skip = True
-              if result.returncode or unexpected_skip:
-                  failed.append(label)
-                  print(f'::error::{label} failed or skipped a required check')
-          if skipped:
-              print('Skipped checks:\n' + '\n'.join(skipped))
-          if failed:
-              print('Failed checks:\n' + '\n'.join(failed))
-          raise SystemExit(bool(failed))
-          PY
+          runuser -u ci -- bash tests/run-all
       - name: Preview deployment and simulate Stow
         if: ${{ !cancelled() }}
         env:
