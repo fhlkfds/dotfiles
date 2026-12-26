@@ -71,6 +71,10 @@ Singleton {
 
   function close() {
     leave()
+    // The next open clears the search anyway. Clearing it now, while nobody looks,
+    // lets the search let go of its lower-cased copies, and keeps a late save or
+    // listing from searching the whole list again for a panel that is closed.
+    query = ""
     panelVisible = false
   }
 

@@ -185,6 +185,13 @@ try {
   logic.matching(fewer, "")
   check("a blank search lets go of the copies, so the next search makes them again",
     lowers(() => logic.matching(fewer, "meeting")), fewer.length)
+  // Closing blanks the query. A save or a listing that arrives after that searches nothing.
+  typeUp(fewer, "meeting")
+  logic.matching(fewer, "")
+  const after = logic.withSaved(fewer, { path: fewer[0].path, mtime: 11, text: fewer[0].text + " late" })
+  check("a late save or listing in a closed panel lower-cases nothing",
+    lowers(() => { logic.matching(after, ""); logic.matching(after.map(n => ({ ...n })), "") }), 0)
+  check("and the next search starts from nothing", lowers(() => logic.matching(after, "meeting")), after.length)
 } finally {
   String.prototype.toLowerCase = original // eslint-disable-line no-extend-native
 }

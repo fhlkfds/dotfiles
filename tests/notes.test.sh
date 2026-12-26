@@ -27,6 +27,10 @@ fi
 grep -Fq 'GlobalShortcut { name: "notes"' "$shell_dir/Bar.qml" || fail 'Bar.qml has no notes GlobalShortcut'
 grep -Fq 'shell(mod .. " + Z", "quick notes", "notes")' "$repo_root/hypr/.config/hypr/conf/keybindings.lua" \
   || fail 'keybindings.lua does not bind SUPER+Z to quick notes'
+# A closed panel must not keep searching: close() blanks the query, so the search
+# lets go of its lower-cased copies and late saves and listings cost nothing.
+sed -n '/^  function close() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -Fq 'query = ""' \
+  || fail 'NotesState.close() does not clear the search'
 printf 'ok: notes static checks\n'
 
 if command -v node >/dev/null 2>&1; then
