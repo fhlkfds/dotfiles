@@ -31,10 +31,10 @@ grep -Fq 'shell(mod .. " + Z", "quick notes", "notes")' "$repo_root/hypr/.config
 # is blanked, so the search lets go of its lower-cased copies, late saves and
 # listings cost nothing, and the next open has no list to rebuild. Blanking it
 # inside close() would hold up the key that closes the panel.
-sed -n '/^  function close() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -Fq 'Qt.callLater(blankSearch)' \
+sed -n '/^  function close() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -F 'Qt.callLater(blankSearch)' >/dev/null \
   || fail 'NotesState.close() does not blank the search'
 grep -Fq 'function blankSearch() {' "$shell_dir/NotesState.qml" \
-  && sed -n '/^  function blankSearch() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -Fq 'if (!panelVisible) query = ""' \
+  && sed -n '/^  function blankSearch() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -F 'if (!panelVisible) query = ""' >/dev/null \
   || fail 'NotesState.blankSearch() does not blank the search of a closed panel'
 printf 'ok: notes static checks\n'
 
