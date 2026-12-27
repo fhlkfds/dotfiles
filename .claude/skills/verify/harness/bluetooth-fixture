@@ -19,6 +19,12 @@ case "$1" in
     ;;
   rename)
     [[ $# == 3 && ( $2 == "$first" || $2 == "$second" ) ]]
+    # Refuse the first save so the shot can check that retry keeps the draft.
+    if [[ ! -e "$HOME/$2" ]]; then
+      : > "$HOME/$2"
+      echo "Could not save name" >&2
+      exit 1
+    fi
     printf '%s' "$3" > "$HOME/$2"
     ;;
   *) exit 2 ;;

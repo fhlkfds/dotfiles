@@ -57,7 +57,7 @@ Preconditions:
 - **Check the tray and controls modules, one smoke each:**
   - `$V smoke SystemTray --expect 'ok: system tray smoke'` (12 ok)
   - `$V smoke AppLauncher --expect 'ok: App launcher clicks'` (4 ok)
-  - `$V smoke Bluetooth --expect 'ok: BluetoothState logic'` (48 ok)
+  - `$V smoke Bluetooth --expect 'ok: BluetoothState logic'` (49 ok)
   - `$V shot bluetooth` opens the popup, renames one of two matching mice with
     right-click and Enter, then restores it via the three dots. Expect three PNGs.
   - `$V smoke Network --expect 'ok: NetworkState logic'` (15 ok)

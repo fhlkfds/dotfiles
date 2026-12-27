@@ -7,7 +7,7 @@ FocusScope {
   // address and draft here and always resolve the device against fresh state.
   property string address: ""
   readonly property var device: address ? BluetoothState.devices.find(d => d.address === address) : null
-  readonly property bool busy: BluetoothState.isPending(address)
+  readonly property bool busy: !device || !BluetoothState.available || BluetoothState.isPending(address)
   property bool confirming: false
   implicitHeight: address ? details.implicitHeight : list.implicitHeight
   focus: true
@@ -35,7 +35,21 @@ FocusScope {
     if (!address)
       root.forceActiveFocus()
   }
-  onDeviceChanged: if (!device) address = ""
+  Connections {
+    target: BluetoothState
+    function onRenameFinished(target, success) {
+      if (root.address !== target)
+        return
+      if (success)
+        root.address = ""
+      else
+        field.forceActiveFocus()
+    }
+    function onDevicesChanged() {
+      if (BluetoothState.available && root.address && !BluetoothState.devices.some(d => d.address === root.address))
+        root.address = ""
+    }
+  }
   Keys.onEscapePressed: back()
 
   component Section: Column {
@@ -132,7 +146,7 @@ FocusScope {
   Column {
     id: details
     width: parent.width
-    visible: !!root.device
+    visible: root.address !== ""
     spacing: Theme.gapM
 
     MenuButton {
@@ -142,7 +156,7 @@ FocusScope {
     }
     MenuHeading {
       width: parent.width
-      title: root.device?.name ?? ""
+      title: root.device?.name ?? "Device unavailable"
       note: root.address
       size: 16
     }
@@ -168,26 +182,20 @@ FocusScope {
           label: "Save"
           kind: "main"
           enabled: !root.busy && field.text.trim() !== "" && field.text.trim() !== root.device?.name
-          onClicked: {
-            BluetoothState.renameDevice(root.device, field.text.trim())
-            root.address = ""
-          }
+          onClicked: BluetoothState.renameDevice(root.device, field.text.trim())
         }
       }
       MenuButton {
         label: "Restore original name"
         size: "small"
         enabled: !root.busy
-        onClicked: {
-          BluetoothState.renameDevice(root.device, "")
-          root.address = ""
-        }
+        onClicked: BluetoothState.renameDevice(root.device, "")
       }
     }
     MenuText {
       width: parent.width
       visible: text !== ""
-      text: BluetoothState.errorAddress === root.address ? BluetoothState.lastError : ""
+      text: !BluetoothState.available || BluetoothState.errorAddress === root.address ? BluetoothState.lastError : ""
       color: Theme.menuBad
       wrapMode: Text.Wrap
     }

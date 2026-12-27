@@ -79,7 +79,7 @@ info_field() {
 # rename, and refuse an ambiguous match instead of guessing hci0.
 rename_device() {
   local address="${1^^}" name="$2" bus="${BLUETOOTH_CONTROL_BUSCTL:-busctl}"
-  local paths path target=""
+  local controller adapter target
   if [[ "$name" =~ [[:cntrl:]] || ( -n "$name" && ! "$name" =~ [^[:space:]] ) ]]; then
     printf 'Invalid Bluetooth name. Use one line of visible text.\n' >&2
     exit 2
@@ -88,17 +88,24 @@ rename_device() {
     printf 'rename %s %q\n' "$address" "$name"
     return
   fi
-  paths=$("$bus" --system --timeout=5 --list tree org.bluez)
-  while IFS= read -r path; do
-    [[ "$path" =~ ^/org/bluez/hci[0-9]+/dev_${address//:/_}$ ]] || continue
-    if [[ -n "$target" ]]; then
-      printf 'This device is on multiple Bluetooth adapters.\n' >&2
-      exit 1
-    fi
-    target=$path
-  done <<< "$paths"
-  if [[ -z "$target" ]]; then
-    printf 'Bluetooth device is no longer available.\n' >&2
+  controller=$(bt show)
+  adapter=$(awk '/^Controller / { print $2; exit }' <<< "$controller")
+  if ! valid_mac "$adapter"; then
+    printf 'No active Bluetooth adapter.\n' >&2
+    exit 1
+  fi
+  # The same peripheral can be paired with two controllers. Match the
+  # adapter that bluetoothctl lists, then its device, in one BlueZ snapshot.
+  if ! target=$("$bus" --system --timeout=5 --json=short call org.bluez / \
+      org.freedesktop.DBus.ObjectManager GetManagedObjects |
+    jq -er --arg adapter "${adapter^^}" --arg device "$address" '
+      .data[0] as $objects
+      | [$objects | to_entries[] | select(.value["org.bluez.Device1"] as $d
+          | $d.Address.data == $device and
+            $objects[$d.Adapter.data]["org.bluez.Adapter1"].Address.data == $adapter)
+          | .key]
+      | select(length == 1) | .[0]'); then
+    printf 'Device unavailable on the active Bluetooth adapter.\n' >&2
     exit 1
   fi
   "$bus" --system --timeout=5 -- set-property org.bluez "$target" org.bluez.Device1 Alias s "$name"

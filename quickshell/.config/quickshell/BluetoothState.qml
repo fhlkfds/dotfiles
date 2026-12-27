@@ -229,6 +229,8 @@ Singleton {
       root.enqueue("pair", device.address)
   }
 
+  signal renameFinished(string address, bool success)
+
   function renameDevice(device, name) {
     if (device && device.address)
       root.enqueue("rename", device.address, name)
@@ -506,6 +508,8 @@ Singleton {
         root.errorAddress = key
         root.lastError = actionErr.text.trim() || ("Bluetooth " + action + " failed")
       }
+      if (action === "rename")
+        root.renameFinished(key, code === 0)
       // Force a re-parse: the action changed state the poll must pick up.
       root.lastStatusRaw = ""
       root.refresh()

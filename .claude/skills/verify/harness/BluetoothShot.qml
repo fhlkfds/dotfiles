@@ -67,7 +67,7 @@ Scope {
       for (const key of [Qt.Key_D, Qt.Key_E, Qt.Key_S, Qt.Key_K])
         input.keyClick(key, Qt.NoModifier, -1)
       check("typing replaces selected name", field.text === "desk")
-      grab("rename", save)
+      grab("rename", () => input.keyClick(Qt.Key_Return, Qt.NoModifier, -1))
     })
   }
   // Wait for the backend readback. Process startup can vary under load.
@@ -75,6 +75,16 @@ Scope {
   property var continuation
   Connections {
     target: BluetoothState
+    function onRenameFinished(address, success) {
+      if (!success && address === shot.second && !shot.expected)
+        shot.after(100, () => {
+          const field = shot.find(shot.scene, item => item.objectName === "aliasField")
+          shot.check("failed rename keeps draft and focus for retry",
+                     field.visible && field.activeFocus && field.text === "desk" &&
+                     BluetoothState.lastError === "Could not save name")
+          shot.save()
+        })
+    }
     function onDevicesChanged() {
       if (shot.expected && shot.mouseName(shot.second) === shot.expected) {
         shot.expected = ""

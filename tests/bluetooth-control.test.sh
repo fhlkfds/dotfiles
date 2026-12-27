@@ -227,10 +227,19 @@ cat > "$test_root/bin/busctl" <<'SH'
 set -euo pipefail
 printf '%q ' "$@" >> "$BLUETOOTH_CALLS"
 printf '\n' >> "$BLUETOOTH_CALLS"
-if [[ $3 == --list ]]; then
-  printf '%s\n' /org/bluez/hci3/dev_{11_22_33_44_55_66,AA_00_BB_11_CC_22}
-  if [[ ${DUPLICATE:-} ]]; then echo /org/bluez/hci1/dev_AA_00_BB_11_CC_22; fi
+if [[ $4 == call ]]; then
+  jq -cn '
+    def adapter($mac): {"org.bluez.Adapter1":{Address:{data:$mac}}};
+    def mouse($mac; $hci): {"org.bluez.Device1":{Address:{data:$mac},Adapter:{data:$hci}}};
+    {data:[{
+      "/org/bluez/hci1": adapter("11:22:33:44:55:66"),
+      "/org/bluez/hci3": adapter("AA:BB:CC:DD:EE:FF"),
+      "/org/bluez/hci1/dev_AA_00_BB_11_CC_22": mouse("AA:00:BB:11:CC:22"; "/org/bluez/hci1"),
+      "/org/bluez/hci3/dev_11_22_33_44_55_66": mouse("11:22:33:44:55:66"; "/org/bluez/hci3"),
+      "/org/bluez/hci3/dev_AA_00_BB_11_CC_22": mouse("AA:00:BB:11:CC:22"; "/org/bluez/hci3")
+    }]}'
 else
+  [[ "$6" == /org/bluez/hci3/* ]]
   [[ $# == 10 && "$4 $5" == 'set-property org.bluez' && "$7 $8 $9" == 'org.bluez.Device1 Alias s' ]]
   [[ ! ${DENIED:-} ]] || exit 1
   printf '%s' "${10}" > "$XDG_CACHE_HOME/${6##*/}"
@@ -252,7 +261,7 @@ run_backend rename aa:00:bb:11:cc:22 'Travel mouse'
 [[ $(<"$first") == "$name" && $(<"$second") == 'Travel mouse' ]] || fail 'names mixed up'
 run_backend rename aa:00:bb:11:cc:22 ''
 [[ $(<"$first") == "$name" && -f "$second" && ! -s "$second" ]] || fail 'reset wrong device'
-if DUPLICATE=1 run_backend rename aa:00:bb:11:cc:22 Desk 2>/dev/null; then fail 'ambiguous adapter'; fi
+if BLUETOOTH_FIXTURE_MODE=no-controller run_backend rename aa:00:bb:11:cc:22 Desk 2>/dev/null; then fail 'missing adapter'; fi
 if DENIED=1 run_backend rename aa:00:bb:11:cc:22 Desk 2>/dev/null; then fail 'missed write failure'; fi
 if run_backend rename 00:00:00:00:00:00 Desk 2>/dev/null; then fail 'unknown device'; fi
 [[ ! -s "$second" ]] || fail 'failed rename changed a name'

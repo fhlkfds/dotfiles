@@ -153,6 +153,7 @@ Scope {
     check("same-name mice remain separately connected",
           s.connected.count === 2 && s.connected.get(0).hint === "44:55:66"
           && s.connected.get(1).hint === "DD:55:66")
+    s.available = true
     s.devices = mice
     content.manage(mice[0].address)
     const moved = [mice[1], Object.assign({}, mice[0], { connected: false })]
@@ -164,6 +165,11 @@ Scope {
     content.back()
     check("Escape cancels forgetting before leaving settings",
           !content.confirming && content.address === mice[0].address)
+    s.available = false
+    s.devices = []
+    check("failed status keeps the editor and disables actions",
+          content.address === mice[0].address && content.busy)
+    s.available = true
     s.devices = [mice[1]]
     check("a vanished device closes the editor", content.address === "")
     check("duplicate name hints span sections",

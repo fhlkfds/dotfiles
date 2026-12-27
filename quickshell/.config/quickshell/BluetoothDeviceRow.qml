@@ -76,7 +76,7 @@ Rectangle {
         id: suffix
         anchors.verticalCenter: parent.verticalCenter
         visible: text !== ""
-        text: root.model.hint
+        text: root.model.hint || ""
         size: 11
         color: Theme.menuAccent
       }
@@ -92,7 +92,7 @@ Rectangle {
     BluetoothBattery {
       visible: root.model.battery >= 0 && !root.failed && !root.pending
       level: root.model.battery
-      label: root.model.batteryLabel
+      label: root.model.batteryLabel || ""
       barWidth: label ? 0 : Theme.fs(40)
       textSize: 11
     }
