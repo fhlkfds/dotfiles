@@ -102,40 +102,51 @@ def scoped_env(tmp, harness):
     env.update(
         HOME=str(home), XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(home / ".config"),
         XDG_CACHE_HOME=str(home / ".cache"), XDG_DATA_HOME=str(home / ".local/share"),
-        QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QML_XHR_ALLOW_FILE_READ="1",
+        QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QML_XHR_ALLOW_FILE_READ="1", QML_XHR_ALLOW_FILE_WRITE="1",
         QML_DISABLE_DISK_CACHE="1", QT_MESSAGE_PATTERN="%{message}",
-        # console.log() is the harness's event channel; keep it on whatever the caller muted.
+        # Events travel through a file, not console.log, so logging rules cannot lose them; these only keep warnings visible.
         QT_LOGGING_RULES="js.debug=true;js.info=true;qml.debug=true;qml.info=true",
         QML_IMPORT_PATH=os.pathsep.join([str(harness / "imports")]
                                         + ([os.environ["QML_IMPORT_PATH"]] if os.environ.get("QML_IMPORT_PATH") else [])))
     return env
 
 
+_runs = iter(range(1, 10**9))
+
+
 def run(qml, harness, cfg, tmp, timeout=90):
-    """One qml process. Returns (events, other output lines, failure) where failure is "" only for a clean exit 0."""
-    cfgp = tmp / "cfg.json"
-    cfgp.write_text(json.dumps(cfg))
+    """One qml process. Returns (events, other output lines, failure) where failure is "" only for a clean exit 0.
+    Events come from a unique file the harness writes at the end, never from the process output."""
+    n = next(_runs)
+    cfgp, eventp = tmp / f"cfg-{n}.json", tmp / f"events-{n}.jsonl"
+    cfgp.write_text(json.dumps(dict(cfg, eventFile=str(eventp))))
     try:
         p = subprocess.run([qml, "--apptype", "gui", "main.qml", "--", str(cfgp)], cwd=harness, env=scoped_env(tmp, harness),
                            capture_output=True, text=True, timeout=timeout)
+        out, failure = p.stdout + p.stderr, "" if p.returncode == 0 else (
+            f"qml was killed by signal {-p.returncode}" if p.returncode < 0 else f"qml exited with status {p.returncode}")
     except subprocess.TimeoutExpired as e:
-        out = ((e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")) \
-            + ((e.stderr or b"").decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or ""))
-        return parse_events(out) + (f"qml did not finish within {timeout} s",)
-    failure = "" if p.returncode == 0 else (f"qml was killed by signal {-p.returncode}" if p.returncode < 0
-                                             else f"qml exited with status {p.returncode}")
-    return parse_events(p.stdout + p.stderr) + (failure,)
+        text = lambda v: v.decode(errors="replace") if isinstance(v, bytes) else (v or "")
+        out, failure = text(e.stdout) + text(e.stderr), f"qml did not finish within {timeout} s"
+    ev = read_events(eventp)
+    return ev, [line for line in out.splitlines() if line.strip()], failure
 
 
-def parse_events(text):
-    ev, other = [], []
-    for line in text.splitlines():
-        if line.startswith("{"):
-            try: ev.append(json.loads(line)); continue
-            except ValueError: pass
-        if line.strip(): other.append(line)
-    ev.sort(key=lambda o: o.get("q", 0))
-    return ev, other
+def read_events(path):
+    """Parsed events in file order; a line that is not valid JSON is dropped, which shows up as a sequence gap or a missing end."""
+    ev = []
+    try:
+        lines = pathlib.Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return ev
+    for line in lines:
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(o, dict) and "ev" in o:
+            ev.append(o)
+    return ev
 
 
 def acts(ev):
@@ -216,7 +227,8 @@ def failures_of(ev, other, rc, label):
 
 def common(ev, other, rc, label, broken=False):
     check(not rc, f"{label}: qml exited cleanly" + (f" ({rc})" if rc else ""))
-    check(any(o["ev"] == "end" for o in ev), f"{label}: process reached the end" + ("" if ev else " (no events at all: logging muted or the qml run failed)"))
+    check(any(o["ev"] == "end" for o in ev), f"{label}: process reached the end" + ("" if ev else " (no event file: qml did not write one)"))
+    check([o.get("q") for o in ev] == list(range(len(ev))), f"{label}: event log complete and in order ({len(ev)} events)")
     if broken:
         other = [o for o in other if not any(k in o for k in EXPECTED_QT)]
     check(not other, f"{label}: no QML warnings" + (f" ({other[0][-100:]})" if other else ""))
@@ -264,20 +276,34 @@ def selftest():
         got, why = find_qml({**env, "THEME_PICKER_QML": str(tmp / "missing")}, known=(known,))
         check(got is None and "not executable" in why, "selftest runner: a bad override is an error, not a silent fall-through")
 
-        # exit status: complete events followed by a nonzero exit must fail
-        ok_events = ('echo \'{"ev":"start","q":0}\'; echo \'{"ev":"act","name":"open","own":"S0:t","q":1,"t":1}\'; '
-                     'echo \'{"ev":"settle","ok":true,"q":2,"t":2}\'; echo \'{"ev":"end","q":3,"t":3}\'\n')
+            # event transport and exit status. The stand-in reads the event file path from the cfg it is given ($5), writes events
+        # there like the harness does, and prints nothing: a run is judged on the file and the exit status alone.
+        def writer(lines, tail=""):
+            return ('EF=$(sed -n \'s/.*"eventFile": "\\([^"]*\\)".*/\\1/p\' "$5")\n'
+                    + ("cat >> \"$EF\" <<'EVENTS'\n" + "\n".join(lines) + "\nEVENTS\n" if lines else "") + tail)
+
+        full = ['{"ev":"start","q":0}', '{"ev":"act","name":"open","own":"S0:t","q":1,"t":1}',
+                '{"ev":"settle","ok":true,"q":2,"t":2}', '{"ev":"end","q":3,"t":3}']
         h = tmp / "harness"
         h.mkdir()
-        for label, body, must_fail in (("exit 0 after the end event", ok_events, False),
-                                       ("a crash after the end event (exit 3)", ok_events + "exit 3\n", True),
-                                       ("exit 3 with no events at all", "exit 3\n", True),
-                                       ("a kill -9 after the end event", ok_events + "kill -9 $$\n", True),
-                                       ("a hang after the end event", ok_events + "exec sleep 30\n", True)):
+        cases = (
+            ("a clean run, events in the file, both output streams empty", writer(full), False),
+            ("a clean run that also prints a QML warning", writer(full, 'echo "qml: Warning: something" >&2\n'), True),
+            ("a crash after the end event (exit 3)", writer(full, "exit 3\n"), True),
+            ("a kill -9 after the end event", writer(full, "kill -9 $$\n"), True),
+            ("a hang after the end event", writer(full, "exec sleep 30\n"), True),
+            ("exit 3 and no event file", "exit 3\n", True),
+            ("exit 0 but no event file", "exit 0\n", True),
+            ("events printed to stdout only (old transport)", "printf '%s\\n' '" + "' '".join(full) + "'\n", True),
+            ("a log that lacks the end event", writer(full[:3]), True),
+            ("a log cut off in the middle of the end line", writer(full[:3] + ['{"ev":"end","q"']), True),
+            ("a log with a lost event (sequence gap)", writer([full[0], full[1], full[3]]), True),
+        )
+        for label, body, must_fail in cases:
             ev, other, rc = run(stub("fake-qml", body), h, {"steps": []}, tmp, timeout=3 if "hang" in label else 30)
             bad = failures_of(ev, other, rc, "selftest")
-            check(bool(bad) == must_fail and (rc != "") == must_fail,
-                  f"selftest exit status: {label} -> {'reported as ' + repr(rc) if must_fail else 'passes'}")
+            check(bool(bad) == must_fail,
+                  f"selftest events/exit: {label} -> {'reported (' + '; '.join(b.split(': ', 1)[1] for b in bad)[:70] + ')' if must_fail else 'passes'}")
 
 
 def main():

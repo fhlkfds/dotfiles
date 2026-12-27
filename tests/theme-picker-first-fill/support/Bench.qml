@@ -11,7 +11,21 @@ QtObject {
 
   function bn(p) { const s = String(p); const i = s.lastIndexOf("/"); return i < 0 ? s : s.substring(i + 1) }
   function out(o) { o.t = Date.now(); o.q = b.seq++; b.buf.push(o) }
-  function flush() { for (let i = 0; i < b.buf.length; i++) console.log(JSON.stringify(b.buf[i])); b.buf = [] }
+  // Where the events go. With `eventFile` set (the test sets it, and QML_XHR_ALLOW_FILE_WRITE=1, only for its own
+  // qml process) they are written there by one local XMLHttpRequest PUT, so no logging rule, stream redirect or
+  // journald routing can lose them; `done` runs when the write has finished. (Qt 6.8 truncates the file and writes
+  // nothing for a synchronous PUT, so it must be asynchronous.) Without it they go to console.log, one object per line.
+  property string eventFile: ""
+  function flush(done) {
+    let text = ""
+    for (let i = 0; i < b.buf.length; i++) text += JSON.stringify(b.buf[i]) + "\n"
+    b.buf = []
+    if (b.eventFile === "") { if (text !== "") console.log(text.slice(0, -1)); done(); return }
+    const x = new XMLHttpRequest()
+    x.open("PUT", "file://" + b.eventFile)
+    x.onreadystatechange = function () { if (x.readyState === XMLHttpRequest.DONE) done() }
+    x.send(text)
+  }
   property var cache: ({})
   function info(im) {
     const k = String(im)

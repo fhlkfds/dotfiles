@@ -112,7 +112,7 @@ Window {
   }
 
   function next() {
-    if (win.si >= win.steps.length) { Bench.out(Object.assign({ev: "end"}, Bench.proc())); Bench.flush(); Qt.quit(); return }
+    if (win.si >= win.steps.length) { Bench.out(Object.assign({ev: "end"}, Bench.proc())); flushGuard.start(); Bench.flush(function () { Qt.quit() }); return }
     const s = win.steps[win.si++]
     win.cur = s
     const c = ctl(s)
@@ -152,11 +152,13 @@ Window {
     if (i + 1 >= s.count) { win.next(); return }
     moveTimer.s = s; moveTimer.i = i + 1; moveTimer.interval = s.interval; moveTimer.start()
   }
+  Timer { id: flushGuard; interval: 5000; onTriggered: Qt.quit() }   // the event write never finishing must not hang the run
   Timer { id: moveTimer; property var s; property int i; onTriggered: win.doMove(s, i) }
 
   Component.onCompleted: {
     const cfgPath = Qt.application.arguments[Qt.application.arguments.length - 1]
     win.cfg = JSON.parse(Bench.readFile(cfgPath))
+    Bench.eventFile = win.cfg.eventFile || ""
     FakeBackend.indexDelay = win.cfg.indexDelay || 0
     FakeBackend.wallIndex = {items: win.cfg.wall || []}
     win.pickerList = win.cfg.pickers
