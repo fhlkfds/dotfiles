@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""First fill of the theme and wallpaper carousels (ThemePicker.qml, shared by both controllers).
+
+Runs the REAL ThemePicker/ThemeSlice/ThemePreview and the REAL ThemeState/WallpaperState offscreen in a plain
+`qml` process (fake process backend, repo wallpapers as the images), once per case, and asserts on the
+ordered event log. Needs a Qt Quick runtime: THEME_PICKER_QML, else qml6 / qml on PATH.
+
+What it pins down:
+  * the first fill builds the slices around the right centre at once: only one slice is ever shown as the
+    selected card (it used to be two: the Repeater's first delegates read a stale centre and showed slice 0 as
+    the selected card, then were re-pointed), and no slice is created with a wallpaper it is about to swap away
+    more than the model/selection hand-off itself forces;
+  * for both controllers, odd and even sizes, filtered sizes, two outputs, a missing, corrupt or empty centre,
+    an all-missing list: every wallpaper that can load does, and the carousel settles (nothing waits on an image);
+  * navigation after the first fill is untouched: a jump requests its images synchronously, a one-step move to
+    the right loads exactly one new image (the key-repeat hot path; images that lose their last owner are dropped
+    from Qt's cache at once, so the order in which slices are re-pointed matters);
+  * every window ends with the same images as before: Ready, 768 wide, cached.
+Order uses the event sequence number `q`, never the millisecond stamp; completion timing is left to the benchmarks.
+The qml process gets its own HOME, XDG_* directories (the runtime one mode 0700) and logging rules, so a missing
+XDG_RUNTIME_DIR, a user qtlogging.ini or muted QT_LOGGING_RULES cannot change the result; lost events are
+reported as a failure, not an exception.
+"""
+import json, os, pathlib, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "theme-picker-first-fill"))
+import build  # noqa: E402
+
+READY, LOADING, ERROR = 1, 2, 3
+
+
+def find_qml():
+    for cand in (os.environ.get("THEME_PICKER_QML"), shutil.which("qml6"), shutil.which("qml"), "/usr/lib/qt6/bin/qml"):
+        if cand and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def images():
+    files = sorted((ROOT / "wallpaper").glob("*.jpg"))
+    assert len(files) >= 23, "need 23 repo wallpapers"
+    return [str(f) for f in files[:23]]
+
+
+def make_cfg(ctl, n, sel, steps, screens=1, bad=None, delay=0):
+    files = images()
+    bad = bad or {}
+    rows = []
+    for i in range(n):
+        w = bad.get(i, files[i % len(files)])
+        rows.append({"slug": f"t{i:02d}", "name": f"T{i:02d}", "family": "x", "wallpaper": w,
+                     "colors": {}, "style": {"rounding": 8}, "path": w})
+    pickers = []
+    for s in range(screens):
+        pickers += [{"screen": f"S{s}", "ctl": "theme"}, {"screen": f"S{s}", "ctl": "wall"}]
+    wall = [{"slug": r["slug"], "name": r["name"], "wallpaper": r["wallpaper"], "path": r["path"]} for r in rows]
+    full = n + (1 if ctl == "wall" else 0)   # the wallpaper list always ends with its "Search Wallhaven" entry
+    out = []
+    for s in steps:
+        s = dict(s, ctl=ctl)
+        if s["op"] == "open": s.setdefault("sel", sel)
+        if s["op"] == "settle": s.setdefault("n", full)
+        out.append(s)
+    return {"variant": "test", "tag": "t", "render": False, "shotDir": "", "indexDelay": delay, "pickers": pickers,
+            "themes": rows, "wall": wall, "steps": out + [{"op": "state", "name": "final", "ctl": ctl}]}
+
+
+def scoped_env(tmp, harness):
+    """Everything the qml process may read or write lives under tmp."""
+    home = tmp / "home"
+    runtime = tmp / "runtime"
+    for d in (home, runtime):
+        d.mkdir(exist_ok=True)
+    runtime.chmod(0o700)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("QT_LOGGING", "QML_", "XDG_"))}
+    env.update(
+        HOME=str(home), XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(home / ".config"),
+        XDG_CACHE_HOME=str(home / ".cache"), XDG_DATA_HOME=str(home / ".local/share"),
+        QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QML_XHR_ALLOW_FILE_READ="1",
+        QML_DISABLE_DISK_CACHE="1", QT_MESSAGE_PATTERN="%{message}",
+        # console.log() is the harness's event channel; keep it on whatever the caller muted.
+        QT_LOGGING_RULES="js.debug=true;js.info=true;qml.debug=true;qml.info=true",
+        QML_IMPORT_PATH=os.pathsep.join([str(harness / "imports")]
+                                        + ([os.environ["QML_IMPORT_PATH"]] if os.environ.get("QML_IMPORT_PATH") else [])))
+    return env
+
+
+def run(qml, harness, cfg, tmp):
+    cfgp = tmp / "cfg.json"
+    cfgp.write_text(json.dumps(cfg))
+    p = subprocess.run([qml, "--apptype", "gui", "main.qml", "--", str(cfgp)], cwd=harness, env=scoped_env(tmp, harness),
+                       capture_output=True, text=True, timeout=90)
+    ev, other = [], []
+    for line in (p.stdout + p.stderr).splitlines():
+        if line.startswith("{"):
+            try: ev.append(json.loads(line)); continue
+            except ValueError: pass
+        if line.strip(): other.append(line)
+    ev.sort(key=lambda o: o["q"])
+    return ev, other
+
+
+def acts(ev):
+    """One dict per act: its events up to the next act."""
+    idx = [i for i, o in enumerate(ev) if o["ev"] == "act"]
+    for k, i in enumerate(idx):
+        win = ev[i:(idx[k + 1] if k + 1 < len(idx) else len(ev))]
+        done = next((o for o in win if o["ev"] == "act_done"), {})
+        yield ev[i], done, win
+
+
+def selected_slices(win, own):
+    """Distinct Images of this picker that were ever shown as the selected card in `win`."""
+    return {o["id"] for o in win if o["ev"] in ("src", "img") and o.get("own") == own and o.get("sel")}
+
+
+def first_fill(ev, ctl, own=None):
+    found = next(acts(ev), None)
+    if found is None:       # no events at all: reported by common(), never an exception
+        return {"sel_ready": False, "selected_slices": 0, "ready": 0, "errors": 0, "target": ""}
+    a, done, win = found
+    own = own or a["own"]
+    tgt = done.get("target", "")
+    imgs = [o for o in win if o["ev"] == "img" and o.get("own") == own]
+    ready = [o for o in imgs if o["to"] == READY]
+    sel = next((o for o in ready if o["p"] == tgt and o["sel"]), None)
+    return {"sel_ready": sel is not None, "selected_slices": len(selected_slices(win, own)),
+            "ready": len(ready), "errors": sum(1 for o in imgs if o["to"] == ERROR), "target": tgt}
+
+
+failures = []
+
+# Qt itself reports a broken wallpaper file; that is the point of the "broken" cases and nothing else.
+EXPECTED_QT = ("Cannot open", "Unsupported image format", "Error decoding")
+
+
+def window(ctl, n, sel, bad=None):
+    """(Ready, Error) images the 15-slice window should end with. The wallpaper list has one extra last
+    entry, "Search Wallhaven", with no wallpaper, so a window that wraps onto it shows one image less."""
+    bad = bad or {}
+    full = n + (1 if ctl == "wall" else 0)
+    built = min(full, 15)
+    ready = err = 0
+    for i in range(built):
+        m = (sel + i - built // 2) % full
+        if m >= n or bad.get(m) == "":
+            continue
+        if m in bad:
+            err += 1
+        else:
+            ready += 1
+    return ready, err
+
+
+def check(cond, label):
+    if cond:
+        print(f"ok   {label}")
+    else:
+        print(f"FAIL {label}")
+        failures.append(label)
+
+
+def common(ev, other, label, broken=False):
+    check(any(o["ev"] == "end" for o in ev), f"{label}: process reached the end" + ("" if ev else " (no events at all: logging muted or the qml run failed)"))
+    if broken:
+        other = [o for o in other if not any(k in o for k in EXPECTED_QT)]
+    check(not other, f"{label}: no QML warnings" + (f" ({other[0][-100:]})" if other else ""))
+    check(all(o.get("ok") for o in ev if o["ev"] == "settle"), f"{label}: every settle completed")
+
+
+def final_rows(ev, own=None):
+    states = [o for o in ev if o["ev"] == "state"]
+    if not states:
+        return []
+    rows = [json.loads(r) for r in states[-1]["rows"]]
+    return [r for r in rows if own is None or r["own"] == own]
+
+
+def main():
+    qml = find_qml()
+    if not qml:
+        print("skip: no Qt Quick runtime (qml6) installed alongside quickshell; set THEME_PICKER_QML")
+        return 0
+    with tempfile.TemporaryDirectory(prefix="theme-picker-first-fill.") as td:
+        tmp = pathlib.Path(td)
+        harness = tmp / "harness"
+        build.build(harness)
+        open_settle = [{"op": "open"}, {"op": "settle", "timeout": 20000}]
+
+        for ctl in ("theme", "wall"):
+            own = f"S0:{'w' if ctl == 'wall' else 't'}"
+            # -- first fill, window of 15 out of 23 (odd), centre in the middle, and several sizes ---------
+            for n, sel in ((23, 11), (23, 0), (15, 5), (16, 8), (14, 7), (4, 2), (3, 1), (2, 1), (1, 0)):
+                label = f"{ctl} first fill n={n} sel={sel}"
+                ev, other = run(qml, harness, make_cfg(ctl, n, sel, open_settle), tmp)
+                common(ev, other, label)
+                f = first_fill(ev, ctl)
+                check(f["sel_ready"], f"{label}: selected card became Ready")
+                check(f["selected_slices"] <= 1, f"{label}: one slice shown as the selected card ({f['selected_slices']})")
+                want = window(ctl, n, sel)[0]
+                rows = final_rows(ev, own)
+                check(len(rows) == want and all(r["st"] == READY and r["sw"] == 768 and r["cache"] for r in rows),
+                      f"{label}: {want} images Ready, 768 wide, cached (got {len(rows)})")
+                check(sum(1 for r in rows if r["sel"]) == 1, f"{label}: exactly one selected card")
+
+            # -- nothing waits on an image ---------------------------------------------------------------
+            files = images()
+            missing = {5: "/nonexistent/centre.jpg"}
+            corrupt = {5: str(pathlib.Path(tmp) / "corrupt.jpg")}
+            (tmp / "corrupt.jpg").write_text("not an image\n")
+            for name, bad in (("missing centre", missing), ("corrupt centre", corrupt), ("empty centre", {5: ""}),
+                              ("missing neighbours", {4: "/x/a.jpg", 6: "/x/b.jpg"}),
+                              ("all missing", {i: f"/x/{i}.jpg" for i in range(15)}), ("all empty", {i: "" for i in range(15)})):
+                label = f"{ctl} {name}"
+                want_ready, want_err = window(ctl, 15, 5, bad)
+                ev, other = run(qml, harness, make_cfg(ctl, 15, 5, open_settle, bad=bad), tmp)
+                common(ev, other, label, broken=True)
+                f = first_fill(ev, ctl)
+                check(f["ready"] == want_ready and f["errors"] == want_err,
+                      f"{label}: {want_ready} Ready and {want_err} Error (got {f['ready']} and {f['errors']})")
+            # moving on from a broken centre recovers normally
+            steps = open_settle + [{"op": "jump", "delta": 1}, {"op": "settle", "timeout": 20000},
+                                   {"op": "jump", "delta": -1}, {"op": "settle", "timeout": 20000}]
+            ev, other = run(qml, harness, make_cfg(ctl, 15, 5, steps, bad=missing), tmp)
+            common(ev, other, f"{ctl} recover after missing centre", broken=True)
+            want_ready, want_err = window(ctl, 15, 5, missing)
+            rows = final_rows(ev, own)
+            check(sum(r["st"] == READY for r in rows) == want_ready and sum(r["st"] == ERROR for r in rows) == want_err,
+                  f"{ctl} recover after missing centre: {want_ready} Ready, {want_err} Error")
+
+            # -- after the first fill nothing is deferred ----------------------------------------------------
+            steps = open_settle + [{"op": "jump", "delta": 12}, {"op": "settle", "timeout": 20000},
+                                   {"op": "move", "delta": 1, "count": 1, "interval": 10}, {"op": "settle", "timeout": 20000},
+                                   {"op": "home"}, {"op": "settle", "timeout": 20000}, {"op": "end"}, {"op": "settle", "timeout": 20000}]
+            ev, other = run(qml, harness, make_cfg(ctl, 23, 0, steps), tmp)
+            common(ev, other, f"{ctl} after first fill")
+            for a, done, win in list(acts(ev))[1:]:
+                label = f"{ctl} {a['name']} after first fill"
+                src = [o for o in win if o["ev"] == "src" and o["q"] < done["q"] and o["p"] != ""]
+                imgs = [o for o in win if o["ev"] == "img" and o.get("own") == a["own"]]
+                starts = sum(1 for o in imgs if o["to"] == LOADING and o["from"] != LOADING)
+                if a["name"] == "jump":
+                    check(len(src) >= 12, f"{label}: new window requested inside the action ({len(src)} sources)")
+                if a["name"].startswith("move"):
+                    check(starts == 1, f"{label}: one new image loaded ({starts})")
+                    check(done["readyNow"], f"{label}: new centre was already Ready")
+
+            # -- filters, centre changes, close and reopen during the first wave ---------------------------------
+            cases = {
+                "filter to none, to one, clear": open_settle + [{"op": "key", "text": "z"}, {"op": "sleep", "ms": 30},
+                    {"op": "clearq"}, {"op": "settle", "timeout": 20000}, {"op": "key", "text": "t0"}, {"op": "key", "text": "3"},
+                    {"op": "settle", "n": 1, "timeout": 20000}, {"op": "clearq"}, {"op": "settle", "timeout": 20000}],
+                "filter typed during the first wave": [{"op": "open"}, {"op": "sleep", "ms": 40}, {"op": "key", "text": "t1"},
+                    {"op": "settle", "n": 1, "timeout": 20000}, {"op": "clearq"}, {"op": "settle", "timeout": 20000}],
+                "centre changes during the first wave": [{"op": "open"}, {"op": "sleep", "ms": 20}, {"op": "jump", "delta": 5},
+                    {"op": "settle", "timeout": 20000}],
+                "close and reopen during the first wave": [{"op": "open"}, {"op": "sleep", "ms": 10}, {"op": "close"},
+                    {"op": "sleep", "ms": 50}, {"op": "open"}, {"op": "settle", "timeout": 20000}],
+                "key repeat burst": open_settle + [{"op": "move", "delta": 1, "count": 30, "interval": 4},
+                    {"op": "settle", "timeout": 20000}],
+                "slow index": open_settle,
+            }
+            for name, steps in cases.items():
+                label = f"{ctl} {name}"
+                ev, other = run(qml, harness, make_cfg(ctl, 23, 5, steps, delay=150 if name == "slow index" else 0), tmp)
+                common(ev, other, label)
+                rows = final_rows(ev, own)
+                check(rows and all(r["st"] == READY for r in rows), f"{label}: every visible image Ready ({len(rows)})")
+
+            # -- two outputs: both pickers fill, the opened one is first -----------------------------------------
+            steps = open_settle + [{"op": "sleep", "ms": 400}]
+            ev, other = run(qml, harness, make_cfg(ctl, 23, 11, steps, screens=2), tmp)
+            common(ev, other, f"{ctl} two outputs")
+            for s in ("S0", "S1"):
+                # each output's picker is its own Repeater, so each one orders its own requests
+                o = f"{s}:{'w' if ctl == 'wall' else 't'}"
+                f = first_fill(ev, ctl, o)
+                check(f["selected_slices"] <= 1, f"{ctl} two outputs: {o} one slice shown as the selected card ({f['selected_slices']})")
+            for s in ("S0", "S1"):
+                o = f"{s}:{'w' if ctl == 'wall' else 't'}"
+                rows = final_rows(ev, o)
+                want = window(ctl, 23, 11)[0]
+                check(len(rows) == want and all(r["st"] == READY for r in rows), f"{ctl} two outputs: {o} has {want} Ready")
+
+        # -- both controllers in one process: each picker gets its own first fill -------------------------------
+        steps = [{"op": "open", "ctl": "theme", "sel": 5}, {"op": "settle", "ctl": "theme", "n": 15, "timeout": 20000},
+                 {"op": "close", "ctl": "theme"}, {"op": "sleep", "ms": 50},
+                 {"op": "open", "ctl": "wall", "sel": 5}, {"op": "settle", "ctl": "wall", "n": 16, "timeout": 20000}]
+        cfg = make_cfg("theme", 15, 5, [], screens=1)
+        cfg["steps"] = steps + [{"op": "state", "name": "final", "ctl": "wall"}]
+        ev, other = run(qml, harness, cfg, tmp)
+        common(ev, other, "both controllers")
+        rows = final_rows(ev)
+        check(len([r for r in rows if r["own"] == "S0:w"]) == window("wall", 15, 5)[0]
+              and len([r for r in rows if r["own"] == "S0:t"]) == window("theme", 15, 5)[0]
+              and all(r["st"] == READY for r in rows), "both controllers: both carousels filled, all Ready")
+
+    print(f"\n{len(failures)} failing" if failures else "\nok: theme picker first fill")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
