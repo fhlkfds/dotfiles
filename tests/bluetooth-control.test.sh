@@ -7,7 +7,7 @@ shell_dir="$repo_root/quickshell/.config/quickshell"
 panel="$shell_dir/BluetoothPanel.qml"
 state="$shell_dir/BluetoothState.qml"
 smoke="$shell_dir/BluetoothSmoke.qml"
-hero="$shell_dir/BluetoothHeroCard.qml"
+content="$shell_dir/BluetoothPanelContent.qml"
 row="$shell_dir/BluetoothDeviceRow.qml"
 battery="$shell_dir/BluetoothBattery.qml"
 test_root=$(mktemp -d -t bluetooth-control-test.XXXXXX)
@@ -221,6 +221,42 @@ assert_contains "$BLUETOOTH_CALLS" '--timeout 8 scan on'
 run_backend scan off >/dev/null
 assert_contains "$BLUETOOTH_CALLS" 'scan off'
 
+# Two separate Device1 objects on a non-default-numbered adapter.
+cat > "$test_root/bin/busctl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%q ' "$@" >> "$BLUETOOTH_CALLS"
+printf '\n' >> "$BLUETOOTH_CALLS"
+if [[ $3 == --list ]]; then
+  printf '%s\n' /org/bluez/hci3/dev_{11_22_33_44_55_66,AA_00_BB_11_CC_22}
+  if [[ ${DUPLICATE:-} ]]; then echo /org/bluez/hci1/dev_AA_00_BB_11_CC_22; fi
+else
+  [[ $# == 10 && "$4 $5" == 'set-property org.bluez' && "$7 $8 $9" == 'org.bluez.Device1 Alias s' ]]
+  [[ ! ${DENIED:-} ]] || exit 1
+  printf '%s' "${10}" > "$XDG_CACHE_HOME/${6##*/}"
+fi
+SH
+chmod +x "$test_root/bin/busctl"
+: > "$BLUETOOTH_CALLS"
+first="$XDG_CACHE_HOME/dev_11_22_33_44_55_66"
+second="$XDG_CACHE_HOME/dev_AA_00_BB_11_CC_22"
+run_backend --dry-run rename aa:00:bb:11:cc:22 Travel >/dev/null
+for bad in '  ' $'bad\nname' $'bad\tname'; do
+  if run_backend rename aa:00:bb:11:cc:22 "$bad" 2>/dev/null; then fail 'invalid name accepted'; fi
+done
+if run_backend rename invalid Desk 2>/dev/null; then fail 'invalid address accepted'; fi
+[[ ! -s "$BLUETOOTH_CALLS" ]] || fail 'preview or invalid arguments contacted BlueZ'
+name='Desk "mouse" $1'
+run_backend rename 11:22:33:44:55:66 "$name"
+run_backend rename aa:00:bb:11:cc:22 'Travel mouse'
+[[ $(<"$first") == "$name" && $(<"$second") == 'Travel mouse' ]] || fail 'names mixed up'
+run_backend rename aa:00:bb:11:cc:22 ''
+[[ $(<"$first") == "$name" && -f "$second" && ! -s "$second" ]] || fail 'reset wrong device'
+if DUPLICATE=1 run_backend rename aa:00:bb:11:cc:22 Desk 2>/dev/null; then fail 'ambiguous adapter'; fi
+if DENIED=1 run_backend rename aa:00:bb:11:cc:22 Desk 2>/dev/null; then fail 'missed write failure'; fi
+if run_backend rename 00:00:00:00:00:00 Desk 2>/dev/null; then fail 'unknown device'; fi
+[[ ! -s "$second" ]] || fail 'failed rename changed a name'
+
 # --- argument validation ------------------------------------------------------
 
 for command in disconnect connect trust untrust forget pair; do
@@ -244,7 +280,7 @@ set -e
 # --- panel colours ------------------------------------------------------------
 
 # Kept: colours must come from Theme so a palette switch repaints the menu.
-if grep -nE '"#[0-9a-fA-F]{3,8}"' "$panel" "$state" "$hero" "$row" "$battery"; then
+if grep -nE '"#[0-9a-fA-F]{3,8}"' "$panel" "$state" "$content" "$row" "$battery"; then
   fail 'a colour is hardcoded instead of coming from Theme'
 fi
 

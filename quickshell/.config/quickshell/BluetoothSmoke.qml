@@ -14,6 +14,7 @@ Scope {
 
   readonly property var state: BluetoothState
   BluetoothIcon { screenName: "smoke" }
+  BluetoothPanelContent { id: content; width: 376 }
   Component { BluetoothPanel { ownerScreen: "smoke" } }
 
   // Quitting from Component.onCompleted is ignored while the engine is still
@@ -124,7 +125,7 @@ Scope {
     // a device lands in exactly one of them: connected, paired-and-idle, or
     // merely discovered.
     s.syncModel(reordered)
-    check("connected devices land in the hero zone",
+    check("connected devices land in the connected list",
           s.connected.count === 1
           && s.connected.get(0).address === "AA:BB:CC:DD:EE:03")
     check("paired but idle devices land in the device list", s.paired.count === 2)
@@ -133,18 +134,43 @@ Scope {
           && s.discovered.get(0).address === "AA:BB:CC:DD:EE:04")
     check("a paired device never appears in discovery", s.discoveredCount === 1)
 
-    // Connecting the mouse moves it out of the paired zone and into the hero.
+    // Connecting the mouse moves it out of the paired zone and into the connected list.
     const connectedMouse = s.sortDevices(reordered.map(d => ({
       address: d.address, name: d.name, paired: d.paired,
       connected: d.address === "AA:BB:CC:DD:EE:01" ? true : d.connected,
       trusted: d.trusted, icon: d.icon, battery: d.battery
     })))
     s.syncModel(connectedMouse)
-    check("a device that connects moves into the hero zone",
+    check("a device that connects moves into the connected list",
           s.connected.count === 2 && s.paired.count === 1)
     s.syncModel(reordered)
     check("a device that disconnects moves back into the device list",
           s.connected.count === 1 && s.paired.count === 2)
+
+    const mice = ["11:22:33:44:55:66", "AA:BB:CC:DD:55:66"].map(address =>
+      s.normalise(smoke.raw(address, "MX Master 3S", true, true)))
+    s.syncModel(mice)
+    check("same-name mice remain separately connected",
+          s.connected.count === 2 && s.connected.get(0).hint === "44:55:66"
+          && s.connected.get(1).hint === "DD:55:66")
+    s.devices = mice
+    content.manage(mice[0].address)
+    const moved = [mice[1], Object.assign({}, mice[0], { connected: false })]
+    s.devices = moved
+    s.syncModel(moved)
+    check("the open editor follows its mouse across sections",
+          content.device?.address === mice[0].address && !content.device.connected)
+    content.confirming = true
+    content.back()
+    check("Escape cancels forgetting before leaving settings",
+          !content.confirming && content.address === mice[0].address)
+    s.devices = [mice[1]]
+    check("a vanished device closes the editor", content.address === "")
+    check("duplicate name hints span sections",
+          s.paired.get(0).hint !== "" && s.connected.get(0).hint !== "")
+    moved[1].name = "Desk mouse"
+    s.syncModel(moved)
+    check("rename removes obsolete hints", !s.paired.get(0).hint && !s.connected.get(0).hint)
 
     // --- action labels -------------------------------------------------------
     check("a queued action reads as a progress label",

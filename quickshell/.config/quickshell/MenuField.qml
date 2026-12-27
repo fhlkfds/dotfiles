@@ -9,6 +9,7 @@ FocusScope {
   property string hint: ""
   property bool secret: false
   signal accepted()
+  function selectAll() { input.selectAll() }
 
   implicitWidth: Theme.fs(150)
   implicitHeight: Theme.fs(32)
