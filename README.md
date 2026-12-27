@@ -186,6 +186,20 @@ Open the Quickshell panel with `SUPER+ALT+M`. Close it with `SUPER+Q` or
 [desktop modes guide](docs/desktop-modes.md) for boundaries, timers, recovery,
 and all commands.
 
+## Bluetooth devices with the same name
+
+Open Bluetooth in the bar. Choose **Scan for devices** and pair each mouse.
+Two mice can report the same name. The panel shows the end of each Bluetooth
+address beside matching names. Turn one mouse off and watch which row moves
+to Paired if you need to tell them apart.
+
+Click the name or the three dots, or right-click the row. Type a name and
+press Enter. BlueZ saves that name on this computer. **Restore original name**
+clears it. **Forget device** removes the pairing after you confirm.
+
+Run `bash tests/bluetooth-control.test.sh` for the command and panel tests.
+The verification helper's `shot bluetooth` uses two simulated mice.
+
 ## AirPods battery in the Bluetooth panel
 
 Keep LibrePods running (its `--hide` option starts it in the background). When
