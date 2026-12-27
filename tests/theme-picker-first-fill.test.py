@@ -21,7 +21,7 @@ The qml process gets its own HOME, XDG_* directories (the runtime one mode 0700)
 XDG_RUNTIME_DIR, a user qtlogging.ini or muted QT_LOGGING_RULES cannot change the result; lost events are
 reported as a failure, not an exception.
 """
-import json, os, pathlib, shutil, subprocess, sys, tempfile
+import json, os, pathlib, re, shutil, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "theme-picker-first-fill"))
@@ -30,11 +30,36 @@ import build  # noqa: E402
 READY, LOADING, ERROR = 1, 2, 3
 
 
-def find_qml():
-    for cand in (os.environ.get("THEME_PICKER_QML"), shutil.which("qml6"), shutil.which("qml"), "/usr/lib/qt6/bin/qml"):
-        if cand and os.access(cand, os.X_OK):
-            return cand
-    return None
+# Qt 6 runners by absolute path (Arch, Fedora); the generic `qml` can be Qt 5's, which cannot load `pragma ComponentBehavior: Bound`.
+QT6_QML_PATHS = ("/usr/lib/qt6/bin/qml", "/usr/lib64/qt6/bin/qml")
+
+
+def qt_major(qml):
+    """Major version a runner reports (`qml --version`), 0 if it does not say."""
+    try:
+        out = subprocess.run([qml, "--version"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    m = re.search(r"(\d+)\.\d+", out.stdout + out.stderr)
+    return int(m.group(1)) if m else 0
+
+
+def find_qml(env=None, known=QT6_QML_PATHS):
+    """Explicit THEME_PICKER_QML, else qml6, else a known Qt 6 path, else a generic `qml` that reports Qt 6.
+    Returns (path, why); path is None when nothing usable exists. An override that is not executable is an error
+    (path None, why says so), never a silent fall-through to another runner."""
+    env = os.environ if env is None else env
+    override = env.get("THEME_PICKER_QML")
+    if override:
+        return (override, "THEME_PICKER_QML") if os.access(override, os.X_OK) else (None, f"THEME_PICKER_QML={override} is not executable")
+    search = env.get("PATH")
+    for path in (shutil.which("qml6", path=search), *[k for k in known if os.access(k, os.X_OK)]):
+        if path:
+            return path, "Qt 6 runner"
+    generic = shutil.which("qml", path=search)
+    if generic and qt_major(generic) >= 6:
+        return generic, "generic qml reporting Qt 6"
+    return None, "no Qt 6 qml" + (f" ({generic} is not Qt 6)" if generic else "")
 
 
 def images():
@@ -86,18 +111,30 @@ def scoped_env(tmp, harness):
     return env
 
 
-def run(qml, harness, cfg, tmp):
+def run(qml, harness, cfg, tmp, timeout=90):
+    """One qml process. Returns (events, other output lines, failure) where failure is "" only for a clean exit 0."""
     cfgp = tmp / "cfg.json"
     cfgp.write_text(json.dumps(cfg))
-    p = subprocess.run([qml, "--apptype", "gui", "main.qml", "--", str(cfgp)], cwd=harness, env=scoped_env(tmp, harness),
-                       capture_output=True, text=True, timeout=90)
+    try:
+        p = subprocess.run([qml, "--apptype", "gui", "main.qml", "--", str(cfgp)], cwd=harness, env=scoped_env(tmp, harness),
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        out = ((e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")) \
+            + ((e.stderr or b"").decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or ""))
+        return parse_events(out) + (f"qml did not finish within {timeout} s",)
+    failure = "" if p.returncode == 0 else (f"qml was killed by signal {-p.returncode}" if p.returncode < 0
+                                             else f"qml exited with status {p.returncode}")
+    return parse_events(p.stdout + p.stderr) + (failure,)
+
+
+def parse_events(text):
     ev, other = [], []
-    for line in (p.stdout + p.stderr).splitlines():
+    for line in text.splitlines():
         if line.startswith("{"):
             try: ev.append(json.loads(line)); continue
             except ValueError: pass
         if line.strip(): other.append(line)
-    ev.sort(key=lambda o: o["q"])
+    ev.sort(key=lambda o: o.get("q", 0))
     return ev, other
 
 
@@ -153,15 +190,32 @@ def window(ctl, n, sel, bad=None):
     return ready, err
 
 
+quiet = False
+
+
 def check(cond, label):
     if cond:
-        print(f"ok   {label}")
+        if not quiet:
+            print(f"ok   {label}")
     else:
-        print(f"FAIL {label}")
+        if not quiet:
+            print(f"FAIL {label}")
         failures.append(label)
 
 
-def common(ev, other, label, broken=False):
+def failures_of(ev, other, rc, label):
+    """The checks common() would fail for this run, without reporting them (for the self-test)."""
+    global failures, quiet
+    keep, failures, quiet = failures, [], True
+    try:
+        common(ev, other, rc, label)
+        return list(failures)
+    finally:
+        failures, quiet = keep, False
+
+
+def common(ev, other, rc, label, broken=False):
+    check(not rc, f"{label}: qml exited cleanly" + (f" ({rc})" if rc else ""))
     check(any(o["ev"] == "end" for o in ev), f"{label}: process reached the end" + ("" if ev else " (no events at all: logging muted or the qml run failed)"))
     if broken:
         other = [o for o in other if not any(k in o for k in EXPECTED_QT)]
@@ -177,11 +231,68 @@ def final_rows(ev, own=None):
     return [r for r in rows if own is None or r["own"] == own]
 
 
+def selftest():
+    """Stand-in runners prove the runner choice and the exit-status handling without needing Qt."""
+    with tempfile.TemporaryDirectory(prefix="theme-picker-selftest.") as td:
+        tmp = pathlib.Path(td)
+
+        def stub(name, body, where=tmp):
+            (where / name).parent.mkdir(parents=True, exist_ok=True)
+            path = where / name
+            path.write_text("#!/bin/sh\n" + body)
+            path.chmod(0o755)
+            return str(path)
+
+        qt5 = 'case "$1" in --version) echo "Qml Runtime 5.15.2";; esac\n'
+        qt6 = 'case "$1" in --version) echo "Qml Runtime 6.8.2";; esac\n'
+        # runner choice: explicit override > qml6 > known Qt 6 path > generic qml that reports Qt 6; never a Qt 5 qml
+        bin1, known1 = tmp / "bin1", tmp / "k1"
+        override = stub("override-qml", qt6)
+        stub("qml6", qt6, bin1); stub("qml", qt5, bin1); known = stub("qml", qt6, known1)
+        env = {"PATH": str(bin1)}
+        got = find_qml({**env, "THEME_PICKER_QML": override}, known=(known,))[0]
+        check(got == override, "selftest runner: explicit override beats qml6, the Qt 6 path and a generic qml")
+        got = find_qml(env, known=(known,))[0]
+        check(got == str(bin1 / "qml6"), "selftest runner: qml6 beats the known Qt 6 path and a Qt 5 generic qml")
+        (bin1 / "qml6").unlink()
+        got = find_qml(env, known=(known,))[0]
+        check(got == known, "selftest runner: the known Qt 6 path beats a generic qml that is Qt 5 (the old order picked it)")
+        got, why = find_qml(env, known=())
+        check(got is None and "not Qt 6" in why, "selftest runner: a generic Qt 5 qml alone is refused, with a reason")
+        stub("qml", qt6, bin1)
+        check(find_qml(env, known=())[0] == str(bin1 / "qml"), "selftest runner: a generic qml reporting Qt 6 is accepted last")
+        got, why = find_qml({**env, "THEME_PICKER_QML": str(tmp / "missing")}, known=(known,))
+        check(got is None and "not executable" in why, "selftest runner: a bad override is an error, not a silent fall-through")
+
+        # exit status: complete events followed by a nonzero exit must fail
+        ok_events = ('echo \'{"ev":"start","q":0}\'; echo \'{"ev":"act","name":"open","own":"S0:t","q":1,"t":1}\'; '
+                     'echo \'{"ev":"settle","ok":true,"q":2,"t":2}\'; echo \'{"ev":"end","q":3,"t":3}\'\n')
+        h = tmp / "harness"
+        h.mkdir()
+        for label, body, must_fail in (("exit 0 after the end event", ok_events, False),
+                                       ("a crash after the end event (exit 3)", ok_events + "exit 3\n", True),
+                                       ("exit 3 with no events at all", "exit 3\n", True),
+                                       ("a kill -9 after the end event", ok_events + "kill -9 $$\n", True),
+                                       ("a hang after the end event", ok_events + "exec sleep 30\n", True)):
+            ev, other, rc = run(stub("fake-qml", body), h, {"steps": []}, tmp, timeout=3 if "hang" in label else 30)
+            bad = failures_of(ev, other, rc, "selftest")
+            check(bool(bad) == must_fail and (rc != "") == must_fail,
+                  f"selftest exit status: {label} -> {'reported as ' + repr(rc) if must_fail else 'passes'}")
+
+
 def main():
-    qml = find_qml()
+    selftest()
+    if failures:
+        print(f"\n{len(failures)} failing")
+        return 1
+    qml, why = find_qml()
     if not qml:
-        print("skip: no Qt Quick runtime (qml6) installed alongside quickshell; set THEME_PICKER_QML")
+        if why.startswith("THEME_PICKER_QML"):
+            print(f"FAIL {why}")
+            return 1
+        print(f"skip: no Qt 6 Quick runtime installed alongside quickshell ({why}); set THEME_PICKER_QML")
         return 0
+    print(f"using {qml} ({why})")
     with tempfile.TemporaryDirectory(prefix="theme-picker-first-fill.") as td:
         tmp = pathlib.Path(td)
         harness = tmp / "harness"
@@ -193,8 +304,8 @@ def main():
             # -- first fill, window of 15 out of 23 (odd), centre in the middle, and several sizes ---------
             for n, sel in ((23, 11), (23, 0), (15, 5), (16, 8), (14, 7), (4, 2), (3, 1), (2, 1), (1, 0)):
                 label = f"{ctl} first fill n={n} sel={sel}"
-                ev, other = run(qml, harness, make_cfg(ctl, n, sel, open_settle), tmp)
-                common(ev, other, label)
+                ev, other, rc = run(qml, harness, make_cfg(ctl, n, sel, open_settle), tmp)
+                common(ev, other, rc, label)
                 f = first_fill(ev, ctl)
                 check(f["sel_ready"], f"{label}: selected card became Ready")
                 check(f["selected_slices"] <= 1, f"{label}: one slice shown as the selected card ({f['selected_slices']})")
@@ -214,16 +325,16 @@ def main():
                               ("all missing", {i: f"/x/{i}.jpg" for i in range(15)}), ("all empty", {i: "" for i in range(15)})):
                 label = f"{ctl} {name}"
                 want_ready, want_err = window(ctl, 15, 5, bad)
-                ev, other = run(qml, harness, make_cfg(ctl, 15, 5, open_settle, bad=bad), tmp)
-                common(ev, other, label, broken=True)
+                ev, other, rc = run(qml, harness, make_cfg(ctl, 15, 5, open_settle, bad=bad), tmp)
+                common(ev, other, rc, label, broken=True)
                 f = first_fill(ev, ctl)
                 check(f["ready"] == want_ready and f["errors"] == want_err,
                       f"{label}: {want_ready} Ready and {want_err} Error (got {f['ready']} and {f['errors']})")
             # moving on from a broken centre recovers normally
             steps = open_settle + [{"op": "jump", "delta": 1}, {"op": "settle", "timeout": 20000},
                                    {"op": "jump", "delta": -1}, {"op": "settle", "timeout": 20000}]
-            ev, other = run(qml, harness, make_cfg(ctl, 15, 5, steps, bad=missing), tmp)
-            common(ev, other, f"{ctl} recover after missing centre", broken=True)
+            ev, other, rc = run(qml, harness, make_cfg(ctl, 15, 5, steps, bad=missing), tmp)
+            common(ev, other, rc, f"{ctl} recover after missing centre", broken=True)
             want_ready, want_err = window(ctl, 15, 5, missing)
             rows = final_rows(ev, own)
             check(sum(r["st"] == READY for r in rows) == want_ready and sum(r["st"] == ERROR for r in rows) == want_err,
@@ -233,8 +344,8 @@ def main():
             steps = open_settle + [{"op": "jump", "delta": 12}, {"op": "settle", "timeout": 20000},
                                    {"op": "move", "delta": 1, "count": 1, "interval": 10}, {"op": "settle", "timeout": 20000},
                                    {"op": "home"}, {"op": "settle", "timeout": 20000}, {"op": "end"}, {"op": "settle", "timeout": 20000}]
-            ev, other = run(qml, harness, make_cfg(ctl, 23, 0, steps), tmp)
-            common(ev, other, f"{ctl} after first fill")
+            ev, other, rc = run(qml, harness, make_cfg(ctl, 23, 0, steps), tmp)
+            common(ev, other, rc, f"{ctl} after first fill")
             for a, done, win in list(acts(ev))[1:]:
                 label = f"{ctl} {a['name']} after first fill"
                 src = [o for o in win if o["ev"] == "src" and o["q"] < done["q"] and o["p"] != ""]
@@ -263,15 +374,15 @@ def main():
             }
             for name, steps in cases.items():
                 label = f"{ctl} {name}"
-                ev, other = run(qml, harness, make_cfg(ctl, 23, 5, steps, delay=150 if name == "slow index" else 0), tmp)
-                common(ev, other, label)
+                ev, other, rc = run(qml, harness, make_cfg(ctl, 23, 5, steps, delay=150 if name == "slow index" else 0), tmp)
+                common(ev, other, rc, label)
                 rows = final_rows(ev, own)
                 check(rows and all(r["st"] == READY for r in rows), f"{label}: every visible image Ready ({len(rows)})")
 
             # -- two outputs: both pickers fill, the opened one is first -----------------------------------------
             steps = open_settle + [{"op": "sleep", "ms": 400}]
-            ev, other = run(qml, harness, make_cfg(ctl, 23, 11, steps, screens=2), tmp)
-            common(ev, other, f"{ctl} two outputs")
+            ev, other, rc = run(qml, harness, make_cfg(ctl, 23, 11, steps, screens=2), tmp)
+            common(ev, other, rc, f"{ctl} two outputs")
             for s in ("S0", "S1"):
                 # each output's picker is its own Repeater, so each one orders its own requests
                 o = f"{s}:{'w' if ctl == 'wall' else 't'}"
@@ -289,8 +400,8 @@ def main():
                  {"op": "open", "ctl": "wall", "sel": 5}, {"op": "settle", "ctl": "wall", "n": 16, "timeout": 20000}]
         cfg = make_cfg("theme", 15, 5, [], screens=1)
         cfg["steps"] = steps + [{"op": "state", "name": "final", "ctl": "wall"}]
-        ev, other = run(qml, harness, cfg, tmp)
-        common(ev, other, "both controllers")
+        ev, other, rc = run(qml, harness, cfg, tmp)
+        common(ev, other, rc, "both controllers")
         rows = final_rows(ev)
         check(len([r for r in rows if r["own"] == "S0:w"]) == window("wall", 15, 5)[0]
               and len([r for r in rows if r["own"] == "S0:t"]) == window("theme", 15, 5)[0]
