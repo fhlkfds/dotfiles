@@ -2,7 +2,28 @@
 # Powerlevel10k only allows console output above that block, and printing it
 # later is what forced instant prompt off and made every shell wait for the
 # banner, Oh My Zsh and the plugins before showing a prompt.
-pokemon-colorscripts --no-title -s -r | fastfetch -c $HOME/.config/fastfetch/config-pokemon.jsonc --logo-type file-raw --logo-height 10 --logo-width 5 --logo -
+#
+# Fast path: the Arch package's CLI is a Python script, and starting Python
+# costs more than the rest of the banner. Do what `-s -r` does here instead:
+# pick one of the first N manifest names (N is read from the CLI's own default
+# range, so a changed range falls back) and use its small shiny sprite as is.
+# Any other layout, missing file or missing jq runs the real CLI.
+() {
+  emulate -L zsh
+  local cli=${commands[pokemon-colorscripts]:A} src max name art
+  if [[ ${cli:t} == pokemon-colorscripts.py && -r $cli && -r ${cli:h}/pokemon.json ]] && (( $+commands[jq] )); then
+    src=$(<$cli)
+    max=${${src#*'"8": (810, '}%%\)*}
+    if [[ $src == *'const="1-8"'* && $src == *'"8": (810, '* && $max == <1-> ]]; then
+      name=$(jq -er --argjson i $(( (RANDOM << 15 | RANDOM) % max )) \
+        '.[$i].name | select(type == "string" and test("^[a-z0-9-]+$"))' ${cli:h}/pokemon.json 2>/dev/null)
+      [[ -n $name && -r ${cli:h}/colorscripts/small/shiny/$name ]] &&
+        IFS= read -rd '' art <${cli:h}/colorscripts/small/shiny/$name
+    fi
+  fi
+  if [[ -n $art ]]; then print -r -- $art; else pokemon-colorscripts --no-title -s -r; fi |
+    fastfetch -c $HOME/.config/fastfetch/config-pokemon.jsonc --logo-type file-raw --logo-height 10 --logo-width 5 --logo -
+}
 
 # Enable Powerlevel10k instant prompt. Keep this near the top.
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then

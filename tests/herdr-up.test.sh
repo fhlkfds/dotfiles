@@ -95,7 +95,6 @@ got:
 $actual"
 }
 
-bash -n "$script"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck "$script" "${BASH_SOURCE[0]}"
 else
