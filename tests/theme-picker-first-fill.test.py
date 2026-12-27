@@ -225,6 +225,21 @@ def failures_of(ev, other, rc, label):
         failures, quiet = keep, False
 
 
+def outcome(ev, analyse):
+    """(failed checks, exception or None) for a synthetic event log: common() plus the analysis, nothing reported."""
+    global failures, quiet
+    keep, failures, quiet = failures, [], True
+    err = None
+    try:
+        common(ev, [], "", "synthetic")
+        analyse(ev)
+    except Exception as e:      # noqa: BLE001 - the self-test is about exactly this: the analysis must not raise
+        err = e
+    finally:
+        got, failures, quiet = list(failures), keep, False
+    return got, err
+
+
 def common(ev, other, rc, label, broken=False):
     check(not rc, f"{label}: qml exited cleanly" + (f" ({rc})" if rc else ""))
     check(any(o["ev"] == "end" for o in ev), f"{label}: process reached the end" + ("" if ev else " (no event file: qml did not write one)"))
@@ -241,6 +256,142 @@ def final_rows(ev, own=None):
         return []
     rows = [json.loads(r) for r in states[-1]["rows"]]
     return [r for r in rows if own is None or r["own"] == own]
+
+
+def own_of(ctl, screen="S0"):
+    return f"{screen}:{'w' if ctl == 'wall' else 't'}"
+
+
+def an_first_fill(ev, ctl, label, n, sel):
+    f = first_fill(ev, ctl)
+    check(f["sel_ready"], f"{label}: selected card became Ready")
+    check(f["selected_slices"] <= 1, f"{label}: one slice shown as the selected card ({f['selected_slices']})")
+    want = window(ctl, n, sel)[0]
+    rows = final_rows(ev, own_of(ctl))
+    check(len(rows) == want and all(r["st"] == READY and r["sw"] == 768 and r["cache"] for r in rows),
+          f"{label}: {want} images Ready, 768 wide, cached (got {len(rows)})")
+    check(sum(1 for r in rows if r["sel"]) == 1, f"{label}: exactly one selected card")
+
+
+def an_broken(ev, ctl, label, want_ready, want_err):
+    f = first_fill(ev, ctl)
+    check(f["ready"] == want_ready and f["errors"] == want_err,
+          f"{label}: {want_ready} Ready and {want_err} Error (got {f['ready']} and {f['errors']})")
+
+
+def an_recover(ev, ctl, label, want_ready, want_err):
+    rows = final_rows(ev, own_of(ctl))
+    check(sum(r["st"] == READY for r in rows) == want_ready and sum(r["st"] == ERROR for r in rows) == want_err,
+          f"{label}: {want_ready} Ready, {want_err} Error")
+
+
+def an_after_first_fill(ev, ctl):
+    """Every action after the first fill. An action whose act_done is missing (the log was cut off or lost it) is a failure."""
+    for a, done, win in list(acts(ev))[1:]:
+        label = f"{ctl} {a.get('name')} after first fill"
+        if "q" not in done:
+            check(False, f"{label}: action never finished in the event log (log cut off or act_done lost)")
+            continue
+        src = [o for o in win if o.get("ev") == "src" and o.get("q", 0) < done["q"] and o.get("p", "") != ""]
+        imgs = [o for o in win if o.get("ev") == "img" and o.get("own") == a.get("own")]
+        starts = sum(1 for o in imgs if o.get("to") == LOADING and o.get("from") != LOADING)
+        if a.get("name") == "jump":
+            check(len(src) >= 12, f"{label}: new window requested inside the action ({len(src)} sources)")
+        if str(a.get("name")).startswith("move"):
+            check(starts == 1, f"{label}: one new image loaded ({starts})")
+            check(bool(done.get("readyNow")), f"{label}: new centre was already Ready")
+
+
+def an_all_ready(ev, ctl, label):
+    rows = final_rows(ev, own_of(ctl))
+    check(bool(rows) and all(r["st"] == READY for r in rows), f"{label}: every visible image Ready ({len(rows)})")
+
+
+def an_two_outputs(ev, ctl):
+    for s in ("S0", "S1"):
+        # each output's picker is its own Repeater, so each one orders its own requests
+        f = first_fill(ev, ctl, own_of(ctl, s))
+        check(f["selected_slices"] <= 1, f"{ctl} two outputs: {own_of(ctl, s)} one slice shown as the selected card ({f['selected_slices']})")
+    for s in ("S0", "S1"):
+        rows = final_rows(ev, own_of(ctl, s))
+        want = window(ctl, 23, 11)[0]
+        check(len(rows) == want and all(r["st"] == READY for r in rows), f"{ctl} two outputs: {own_of(ctl, s)} has {want} Ready")
+
+
+def an_both(ev):
+    rows = final_rows(ev)
+    check(len([r for r in rows if r["own"] == "S0:w"]) == window("wall", 15, 5)[0]
+          and len([r for r in rows if r["own"] == "S0:t"]) == window("theme", 15, 5)[0]
+          and all(r["st"] == READY for r in rows), "both controllers: both carousels filled, all Ready")
+
+
+def safely(label, fn, *args):
+    """Run an analysis; if the event log is so damaged that it still raises, that is a failure, never a traceback."""
+    try:
+        fn(*args)
+    except Exception as e:      # noqa: BLE001 - any analysis error on a log that is not whole is a reported failure
+        check(False, f"{label}: event log incomplete or malformed ({type(e).__name__}: {e})")
+
+
+class Log:
+    """A synthetic event log with the harness's record shapes (for the truncation self-test)."""
+
+    def __init__(self):
+        self.ev = []
+
+    def add(self, **o):
+        o["q"], o["t"] = len(self.ev), len(self.ev)
+        self.ev.append(o)
+        return o
+
+    def fill(self, own, n, centre, name="open", ready=True, as_jump=False):
+        """An action that re-points every slice: act, per-slice sources, act_done, loads, settle."""
+        ids = [f"{own}-{k}" for k in range(n)]
+        p = lambda k: f"j{k:02d}.jpg"
+        self.add(ev="act", name=name, own=own)
+        for k in range(n):
+            self.add(ev="src", id=ids[k], own=own, p=p(k), st=0, sel=(k == centre))
+        self.add(ev="act_done", own=own, target=p(centre), readyNow=False, n=n, sel=centre)
+        for k in range(n):
+            self.add(ev="img", id=ids[k], own=own, p=p(k), **{"from": 0, "to": LOADING}, sel=(k == centre))
+        for k in range(n):
+            self.add(ev="img", id=ids[k], own=own, p=p(k), **{"from": LOADING, "to": READY}, sel=(k == centre))
+        self.add(ev="settle", ok=True)
+
+    def step(self, own, n, centre, name):
+        """A one-step move: every slice re-pointed, one new image decodes, the new centre is already Ready."""
+        self.add(ev="act", name=name, own=own)
+        for k in range(n):
+            self.add(ev="src", id=f"{own}-{k}", own=own, p=f"j{k:02d}.jpg", st=1 if k else 2, sel=(k == centre))
+        self.add(ev="act_done", own=own, target=f"j{centre:02d}.jpg", readyNow=True, n=n, sel=centre)
+        self.add(ev="img", id=f"{own}-0", own=own, p="j00.jpg", **{"from": 0, "to": LOADING}, sel=False)
+        self.add(ev="img", id=f"{own}-0", own=own, p="j00.jpg", **{"from": LOADING, "to": READY}, sel=False)
+        self.add(ev="settle", ok=True)
+
+    def state(self, owns, n, centre):
+        rows = [json.dumps({"p": f"j{k:02d}.jpg", "st": READY, "sel": k == centre, "w": 768, "h": 432, "sw": 768, "cache": True, "own": o})
+                for o in owns for k in range(n)]
+        self.add(ev="state", name="final", rows=rows, n=n, sel=centre)
+
+    def finish(self):
+        self.add(ev="end")
+        return self.ev
+
+
+def synthetic_logs():
+    """(name, events, analysis(ev)) for a whole first fill, a first fill plus later jump/moves/Home/End, and two outputs."""
+    out = []
+    lg = Log(); own = own_of("theme"); lg.add(ev="start"); lg.fill(own, 15, 7); lg.state([own], 15, 7)
+    out.append(("first fill", lg.finish(), lambda ev: (an_first_fill(ev, "theme", "synthetic first fill", 15, 7))))
+    lg = Log(); lg.add(ev="start"); lg.fill(own, 15, 7)
+    lg.fill(own, 15, 7, name="jump"); lg.step(own, 15, 7, "move-last"); lg.fill(own, 15, 7, name="home"); lg.fill(own, 15, 7, name="end")
+    lg.state([own], 15, 7)
+    out.append(("first fill, jump, step, Home, End", lg.finish(),
+                lambda ev: (an_first_fill(ev, "theme", "synthetic", 15, 7), an_after_first_fill(ev, "theme"))))
+    lg = Log(); lg.add(ev="start"); lg.fill(own_of("theme", "S0"), 15, 7); lg.fill(own_of("theme", "S1"), 15, 7, name="shadow")
+    lg.state([own_of("theme", "S0"), own_of("theme", "S1")], 15, 7)
+    out.append(("two outputs", lg.finish(), lambda ev: an_two_outputs(ev, "theme")))
+    return out
 
 
 def selftest():
@@ -305,6 +456,29 @@ def selftest():
             check(bool(bad) == must_fail,
                   f"selftest events/exit: {label} -> {'reported (' + '; '.join(b.split(': ', 1)[1] for b in bad)[:70] + ')' if must_fail else 'passes'}")
 
+    # truncated and lossy logs: every strict prefix and every single lost record must be reported as a failure, never a traceback
+    for name, events, analyse in synthetic_logs():
+        got, err = outcome(events, analyse)
+        check(not got and err is None, f"selftest log: {name}: the whole log ({len(events)} events) passes every check ({got[:1] or err})")
+        raised = [k for k in range(len(events)) if outcome(events[:k], analyse)[1] is not None]
+        quiet_pass = [k for k in range(len(events)) if not outcome(events[:k], analyse)[0]]
+        check(not raised and not quiet_pass,
+              f"selftest log: {name}: all {len(events)} truncated prefixes fail cleanly (raised at {raised[:3]}, passed at {quiet_pass[:3]})")
+        lost = [i for i in range(len(events)) if outcome(events[:i] + events[i + 1:], analyse)[1] is not None]
+        lost_pass = [i for i in range(len(events)) if not outcome(events[:i] + events[i + 1:], analyse)[0]]
+        check(not lost and not lost_pass,
+              f"selftest log: {name}: each of {len(events)} single lost records fails cleanly (raised at {lost[:3]}, passed at {lost_pass[:3]})")
+        renumbered = [i for i in range(len(events))
+                      if outcome([dict(o, q=n) for n, o in enumerate(events[:i] + events[i + 1:])], analyse)[1] is not None]
+        check(not renumbered, f"selftest log: {name}: a lost record hidden by renumbering never raises (raised at {renumbered[:3]})")
+    # the case from review: the log ends after a later jump's sources but before its act_done
+    _, events, analyse = synthetic_logs()[1]
+    cut = next(i for i, o in enumerate(events) if o["ev"] == "act" and o["name"] == "jump")
+    cut = next(i for i in range(cut, len(events)) if events[i]["ev"] == "act_done")
+    got, err = outcome(events[:cut], analyse)
+    check(err is None and any("never finished" in g or "reached the end" in g for g in got),
+          f"selftest log: cut after a jump and before its act_done is reported ({'; '.join(g.split(': ', 1)[1] for g in got)[:90] or err})")
+
 
 def main():
     selftest()
@@ -332,14 +506,7 @@ def main():
                 label = f"{ctl} first fill n={n} sel={sel}"
                 ev, other, rc = run(qml, harness, make_cfg(ctl, n, sel, open_settle), tmp)
                 common(ev, other, rc, label)
-                f = first_fill(ev, ctl)
-                check(f["sel_ready"], f"{label}: selected card became Ready")
-                check(f["selected_slices"] <= 1, f"{label}: one slice shown as the selected card ({f['selected_slices']})")
-                want = window(ctl, n, sel)[0]
-                rows = final_rows(ev, own)
-                check(len(rows) == want and all(r["st"] == READY and r["sw"] == 768 and r["cache"] for r in rows),
-                      f"{label}: {want} images Ready, 768 wide, cached (got {len(rows)})")
-                check(sum(1 for r in rows if r["sel"]) == 1, f"{label}: exactly one selected card")
+                safely(label, an_first_fill, ev, ctl, label, n, sel)
 
             # -- nothing waits on an image ---------------------------------------------------------------
             files = images()
@@ -353,18 +520,14 @@ def main():
                 want_ready, want_err = window(ctl, 15, 5, bad)
                 ev, other, rc = run(qml, harness, make_cfg(ctl, 15, 5, open_settle, bad=bad), tmp)
                 common(ev, other, rc, label, broken=True)
-                f = first_fill(ev, ctl)
-                check(f["ready"] == want_ready and f["errors"] == want_err,
-                      f"{label}: {want_ready} Ready and {want_err} Error (got {f['ready']} and {f['errors']})")
+                safely(label, an_broken, ev, ctl, label, want_ready, want_err)
             # moving on from a broken centre recovers normally
             steps = open_settle + [{"op": "jump", "delta": 1}, {"op": "settle", "timeout": 20000},
                                    {"op": "jump", "delta": -1}, {"op": "settle", "timeout": 20000}]
             ev, other, rc = run(qml, harness, make_cfg(ctl, 15, 5, steps, bad=missing), tmp)
             common(ev, other, rc, f"{ctl} recover after missing centre", broken=True)
             want_ready, want_err = window(ctl, 15, 5, missing)
-            rows = final_rows(ev, own)
-            check(sum(r["st"] == READY for r in rows) == want_ready and sum(r["st"] == ERROR for r in rows) == want_err,
-                  f"{ctl} recover after missing centre: {want_ready} Ready, {want_err} Error")
+            safely(f"{ctl} recover after missing centre", an_recover, ev, ctl, f"{ctl} recover after missing centre", want_ready, want_err)
 
             # -- after the first fill nothing is deferred ----------------------------------------------------
             steps = open_settle + [{"op": "jump", "delta": 12}, {"op": "settle", "timeout": 20000},
@@ -372,16 +535,7 @@ def main():
                                    {"op": "home"}, {"op": "settle", "timeout": 20000}, {"op": "end"}, {"op": "settle", "timeout": 20000}]
             ev, other, rc = run(qml, harness, make_cfg(ctl, 23, 0, steps), tmp)
             common(ev, other, rc, f"{ctl} after first fill")
-            for a, done, win in list(acts(ev))[1:]:
-                label = f"{ctl} {a['name']} after first fill"
-                src = [o for o in win if o["ev"] == "src" and o["q"] < done["q"] and o["p"] != ""]
-                imgs = [o for o in win if o["ev"] == "img" and o.get("own") == a["own"]]
-                starts = sum(1 for o in imgs if o["to"] == LOADING and o["from"] != LOADING)
-                if a["name"] == "jump":
-                    check(len(src) >= 12, f"{label}: new window requested inside the action ({len(src)} sources)")
-                if a["name"].startswith("move"):
-                    check(starts == 1, f"{label}: one new image loaded ({starts})")
-                    check(done["readyNow"], f"{label}: new centre was already Ready")
+            safely(f"{ctl} after first fill", an_after_first_fill, ev, ctl)
 
             # -- filters, centre changes, close and reopen during the first wave ---------------------------------
             cases = {
@@ -402,23 +556,13 @@ def main():
                 label = f"{ctl} {name}"
                 ev, other, rc = run(qml, harness, make_cfg(ctl, 23, 5, steps, delay=150 if name == "slow index" else 0), tmp)
                 common(ev, other, rc, label)
-                rows = final_rows(ev, own)
-                check(rows and all(r["st"] == READY for r in rows), f"{label}: every visible image Ready ({len(rows)})")
+                safely(label, an_all_ready, ev, ctl, label)
 
             # -- two outputs: both pickers fill, the opened one is first -----------------------------------------
             steps = open_settle + [{"op": "sleep", "ms": 400}]
             ev, other, rc = run(qml, harness, make_cfg(ctl, 23, 11, steps, screens=2), tmp)
             common(ev, other, rc, f"{ctl} two outputs")
-            for s in ("S0", "S1"):
-                # each output's picker is its own Repeater, so each one orders its own requests
-                o = f"{s}:{'w' if ctl == 'wall' else 't'}"
-                f = first_fill(ev, ctl, o)
-                check(f["selected_slices"] <= 1, f"{ctl} two outputs: {o} one slice shown as the selected card ({f['selected_slices']})")
-            for s in ("S0", "S1"):
-                o = f"{s}:{'w' if ctl == 'wall' else 't'}"
-                rows = final_rows(ev, o)
-                want = window(ctl, 23, 11)[0]
-                check(len(rows) == want and all(r["st"] == READY for r in rows), f"{ctl} two outputs: {o} has {want} Ready")
+            safely(f"{ctl} two outputs", an_two_outputs, ev, ctl)
 
         # -- both controllers in one process: each picker gets its own first fill -------------------------------
         steps = [{"op": "open", "ctl": "theme", "sel": 5}, {"op": "settle", "ctl": "theme", "n": 15, "timeout": 20000},
@@ -428,10 +572,7 @@ def main():
         cfg["steps"] = steps + [{"op": "state", "name": "final", "ctl": "wall"}]
         ev, other, rc = run(qml, harness, cfg, tmp)
         common(ev, other, rc, "both controllers")
-        rows = final_rows(ev)
-        check(len([r for r in rows if r["own"] == "S0:w"]) == window("wall", 15, 5)[0]
-              and len([r for r in rows if r["own"] == "S0:t"]) == window("theme", 15, 5)[0]
-              and all(r["st"] == READY for r in rows), "both controllers: both carousels filled, all Ready")
+        safely("both controllers", an_both, ev)
 
     print(f"\n{len(failures)} failing" if failures else "\nok: theme picker first fill")
     return 1 if failures else 0
