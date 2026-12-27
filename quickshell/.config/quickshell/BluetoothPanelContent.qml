@@ -9,12 +9,15 @@ FocusScope {
   readonly property var device: address ? BluetoothState.devices.find(d => d.address === address) : null
   readonly property bool busy: !device || !BluetoothState.available || BluetoothState.isPending(address)
   property bool confirming: false
+  property bool edited: false
+  readonly property alias draft: field.text
   implicitHeight: address ? details.implicitHeight : list.implicitHeight
   focus: true
 
   function manage(target) {
     address = target
     if (device) {
+      edited = false
       field.text = device.name
       field.forceActiveFocus()
       field.selectAll()
@@ -45,9 +48,17 @@ FocusScope {
       else
         field.forceActiveFocus()
     }
+    function onAdapterChanged() { root.address = "" }
     function onDevicesChanged() {
-      if (BluetoothState.available && root.address && !BluetoothState.devices.some(d => d.address === root.address))
+      if (!BluetoothState.available || !root.address)
+        return
+      const current = BluetoothState.devices.find(d => d.address === root.address)
+      if (!current)
         root.address = ""
+      else if (!root.edited && field.text !== current.name) {
+        field.text = current.name
+        field.selectAll()
+      }
     }
   }
   Keys.onEscapePressed: back()
@@ -175,13 +186,14 @@ FocusScope {
           enabled: !root.busy
           maximumLength: 248
           hint: "Device name"
+          onEdited: root.edited = true
           onAccepted: if (save.enabled) save.clicked()
         }
         MenuButton {
           id: save
           label: "Save"
           kind: "main"
-          enabled: !root.busy && field.text.trim() !== "" && field.text.trim() !== root.device?.name
+          enabled: root.edited && !root.busy && field.text.trim() !== "" && field.text.trim() !== root.device?.name
           onClicked: BluetoothState.renameDevice(root.device, field.text.trim())
         }
       }

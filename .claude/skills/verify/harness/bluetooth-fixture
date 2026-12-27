@@ -12,13 +12,13 @@ case "$1" in
         address:$address, name:(if $alias == "" then "MX Master 3S" else $alias end),
         paired:true, connected:true, trusted:true, battery:$battery, icon:"input-mouse"
       };
-      {available:true, powered:true, devices:[
+      {available:true, adapter:"AA:BB:CC:DD:EE:FF", powered:true, devices:[
         mouse($a; $desk; 81), mouse($b; $travel; 46),
         {address:"00:11:22:33:44:55", name:"QuietComfort 45", paired:true, icon:"audio-headphones"}
       ]}'
     ;;
   rename)
-    [[ $# == 3 && ( $2 == "$first" || $2 == "$second" ) ]]
+    [[ $# == 4 && $4 == AA:BB:CC:DD:EE:FF && ( $2 == "$first" || $2 == "$second" ) ]]
     # Refuse the first save so the shot can check that retry keeps the draft.
     if [[ ! -e "$HOME/$2" ]]; then
       : > "$HOME/$2"

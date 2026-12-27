@@ -137,7 +137,7 @@ run_backend() {
 
 status=$(run_backend status)
 jq -e '
-  .available and .powered and (.scanning | not) and
+  .available and .adapter == "AA:BB:CC:DD:EE:FF" and .powered and (.scanning | not) and
   (.devices | length == 3) and
   (.devices[0].name == "Quiet Headphones") and
   .devices[0].paired and .devices[0].connected and (.devices[0].battery == 87) and
@@ -257,7 +257,10 @@ if run_backend rename invalid Desk 2>/dev/null; then fail 'invalid address accep
 [[ ! -s "$BLUETOOTH_CALLS" ]] || fail 'preview or invalid arguments contacted BlueZ'
 name='Desk "mouse" $1'
 run_backend rename 11:22:33:44:55:66 "$name"
-run_backend rename aa:00:bb:11:cc:22 'Travel mouse'
+run_backend rename aa:00:bb:11:cc:22 'Travel mouse' AA:BB:CC:DD:EE:FF
+if run_backend rename aa:00:bb:11:cc:22 'Wrong adapter' 11:22:33:44:55:66 2>/dev/null; then
+  fail 'a queued rename followed an adapter switch'
+fi
 [[ $(<"$first") == "$name" && $(<"$second") == 'Travel mouse' ]] || fail 'names mixed up'
 run_backend rename aa:00:bb:11:cc:22 ''
 [[ $(<"$first") == "$name" && -f "$second" && ! -s "$second" ]] || fail 'reset wrong device'

@@ -154,7 +154,13 @@ Scope {
           s.connected.count === 2 && s.connected.get(0).hint === "44:55:66"
           && s.connected.get(1).hint === "DD:55:66")
     s.available = true
+    s.adapter = "AA:BB:CC:DD:EE:FF"
     s.devices = mice
+    content.manage(mice[0].address)
+    s.devices = [Object.assign({}, mice[0], { name: "New name" }), mice[1]]
+    check("untouched name tracks a late refresh", content.draft === "New name" && !content.edited)
+    s.adapter = "11:22:33:44:55:66"
+    check("changing adapters closes the old editor", !content.address)
     content.manage(mice[0].address)
     const moved = [mice[1], Object.assign({}, mice[0], { connected: false })]
     s.devices = moved

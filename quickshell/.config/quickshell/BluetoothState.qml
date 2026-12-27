@@ -23,6 +23,7 @@ Singleton {
   property string panelScreen: ""
 
   property bool available: false
+  property string adapter: ""
   property bool powered: false
   property bool scanning: false
   // Sorted device array. Ordering is driven from here; the zone models below
@@ -120,6 +121,9 @@ Singleton {
     const args = address ? [address] : []
     if (argument !== undefined)
       args.push(argument)
+    // Bind a queued rename to the controller that supplied this device list.
+    if (action === "rename")
+      args.push(root.adapter)
     const next = {}
     for (const existing in root.pending)
       next[existing] = root.pending[existing]
@@ -469,6 +473,8 @@ Singleton {
       try {
         const state = JSON.parse(statusOut.text)
         root.available = state.available === true
+        if (root.available)
+          root.adapter = state.adapter || ""
         root.powered = state.powered === true
         root.scanning = state.scanning === true
         const list = root.sortDevices(

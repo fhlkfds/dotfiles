@@ -16,7 +16,7 @@ Commands:
   pair MAC               pair, trust, and connect a discovered device
   trust MAC              mark a device as trusted
   untrust MAC            remove trust from a device
-  rename MAC NAME        set a local display name, or pass "" to restore it
+  rename MAC NAME [ADAPTER]  set a local name, or pass "" to restore it
   forget MAC             disconnect and remove a device entirely
   --dry-run              preview an action without contacting Bluetooth
 EOF
@@ -79,7 +79,7 @@ info_field() {
 # rename, and refuse an ambiguous match instead of guessing hci0.
 rename_device() {
   local address="${1^^}" name="$2" bus="${BLUETOOTH_CONTROL_BUSCTL:-busctl}"
-  local controller adapter target
+  local controller adapter target expected="${3:-}"
   if [[ "$name" =~ [[:cntrl:]] || ( -n "$name" && ! "$name" =~ [^[:space:]] ) ]]; then
     printf 'Invalid Bluetooth name. Use one line of visible text.\n' >&2
     exit 2
@@ -92,6 +92,10 @@ rename_device() {
   adapter=$(awk '/^Controller / { print $2; exit }' <<< "$controller")
   if ! valid_mac "$adapter"; then
     printf 'No active Bluetooth adapter.\n' >&2
+    exit 1
+  fi
+  if [[ -n "$expected" && "${adapter^^}" != "${expected^^}" ]]; then
+    printf 'Bluetooth adapter changed. Reopen device settings.\n' >&2
     exit 1
   fi
   # The same peripheral can be paired with two controllers. Match the
@@ -252,7 +256,7 @@ status_json() {
     exit 127
   }
 
-  local controller error powered=false scanning=false
+  local controller error adapter powered=false scanning=false
   if ! controller=$(bt show 2>&1); then
     error=$(printf '%s\n' "$controller" | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;p;q;}')
     jq -cn --arg error "${error:-Bluetooth controller unavailable}" \
@@ -260,11 +264,12 @@ status_json() {
     return 0
   fi
   if [[ "$controller" == *"No default controller available"* ||
-        "$controller" != *"Controller "* ]]; then
+        ! "$controller" =~ (^|$'\n')Controller[[:space:]]+([[:xdigit:]:]{17}) ]]; then
     jq -cn '{available:false,powered:false,scanning:false,devices:[],error:"No Bluetooth controller available"}'
     return 0
   fi
 
+  adapter=${BASH_REMATCH[2]^^}
   grep -Eq '^[[:space:]]*Powered:[[:space:]]+yes' <<< "$controller" && powered=true
   grep -Eq '^[[:space:]]*Discovering:[[:space:]]+yes' <<< "$controller" && scanning=true
 
@@ -352,9 +357,10 @@ status_json() {
 
   printf '%s' "$rows" | jq -Rs \
     --arg airpods_address "$airpods_address" --argjson librepods "$librepods" \
-    --argjson powered "$powered" --argjson scanning "$scanning" '
+    --arg adapter "$adapter" --argjson powered "$powered" --argjson scanning "$scanning" '
     {
       available: true,
+      adapter: $adapter,
       powered: $powered,
       scanning: $scanning,
       error: "",
@@ -423,9 +429,10 @@ case "$command_name" in
     bt "$command_name" "${1^^}"
     ;;
   rename)
-    [[ $# -eq 2 ]] || { usage >&2; exit 2; }
+    [[ $# -eq 2 || $# -eq 3 ]] || { usage >&2; exit 2; }
     require_mac "$1"
-    rename_device "$1" "$2"
+    if [[ $# == 3 ]]; then require_mac "$3"; fi
+    rename_device "$@"
     ;;
   forget)
     [[ $# -eq 1 ]] || { usage >&2; exit 2; }
