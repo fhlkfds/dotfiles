@@ -211,6 +211,10 @@ check_state() {
   # must not turn into an answer.
   (($# == 2)) || { usage >&2; return 2; }
   [[ $want == on || $want == off ]] || { usage >&2; return 2; }
+  case "$item" in
+    nightlight|dnd|stay-awake|screensaver|touchpad|suspend|bar) ;;
+    *) usage >&2; return 2 ;;
+  esac
   command -v jq >/dev/null 2>&1 || return 1
   actual=$(state "$item") || return 2
   [[ $actual == "$want" ]]

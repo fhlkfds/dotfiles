@@ -220,7 +220,9 @@ done
 reset_fx
 for want in on off; do
   rc=0; PATH="$nojq" "$BASH" "$toggles" check dnd "$want" 2>/dev/null || rc=$?
-  [[ $rc != 0 ]] || fail "check dnd $want succeeded without jq"
+  [[ $rc == 1 ]] || fail "check dnd $want exited $rc without jq"
+  rc=0; PATH="$nojq" "$BASH" "$toggles" check nope "$want" 2>/dev/null || rc=$?
+  [[ $rc == 2 ]] || fail "unknown item exited $rc without jq"
 done
 printf 'ok   missing jq keeps both answers false\n'
 
