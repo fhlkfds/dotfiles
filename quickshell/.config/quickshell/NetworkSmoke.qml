@@ -25,6 +25,17 @@ Scope {
       NetworkState.backendError("Error: some nmcli noise\nnetwork-control: NetworkManager authorization was cancelled or denied\n") === "NetworkManager authorization was cancelled or denied")
     check("reports no error for empty backend output", NetworkState.backendError("\n  \n") === "")
 
+    NetworkState.handleStatus(1, "")
+    check("reports a failed status read", NetworkState.panelError !== "")
+    NetworkState.handleStatus(0, '{"profile":"Cafe"}')
+    check("clears the outage on recovery", NetworkState.profile === "Cafe" && NetworkState.panelError === "")
+    NetworkState.handleStatus(0, "{")
+    check("reports malformed status", NetworkState.panelError !== "")
+    NetworkState.lastError = "Wi-Fi scan failed."
+    NetworkState.handleStatus(0, "{}")
+    check("recovery preserves scan errors", NetworkState.panelError === "Wi-Fi scan failed." && NetworkState.statusError === "")
+    NetworkState.lastError = ""
+
     // QR overlay wiring: opening the panel targets an overlay screen, and the
     // panel itself never holds a QR view of its own.
     check("overlay screen starts empty", NetworkState.overlayScreen === "")
