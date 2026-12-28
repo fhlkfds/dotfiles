@@ -197,7 +197,7 @@ PopupWindow {
               }
             }
 
-            Text { visible: NetworkState.lastError !== ""; text: NetworkState.lastError; color: Theme.error; font.pixelSize: Theme.fs(10); wrapMode: Text.WordWrap; width: parent.width }
+            Text { visible: NetworkState.panelError !== ""; text: NetworkState.panelError; color: Theme.error; font.pixelSize: Theme.fs(10); wrapMode: Text.WordWrap; width: parent.width }
           }
         }
       }

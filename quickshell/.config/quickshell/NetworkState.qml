@@ -28,6 +28,8 @@ Singleton {
   property real downloadPeakMbps: 0
   property real uploadPeakMbps: 0
   property string lastError: ""
+  property string statusError: ""
+  readonly property string panelError: lastError || statusError
   property bool wifiEnabled: false
   property string connType: "none"
   property string iface: ""
@@ -75,6 +77,19 @@ Singleton {
   function validateDns(dns) {
     const values = dns.trim() === "" ? [] : dns.trim().split(/\s+/)
     return values.length <= 4 && values.every(validateIp)
+  }
+  function handleStatus(code, text) {
+    root.loading = false
+    if (code !== 0) { root.statusError = "NetworkManager status is unavailable."; return }
+    try {
+      const data = JSON.parse(text)
+      root.wifiEnabled = data.wifiEnabled === true; root.connType = data.connectionType || "none"
+      root.iface = data.interface || ""; root.connectionState = data.connectionState || "disconnected"
+      root.profile = data.profile || ""; root.ssid = data.ssid || ""; root.signalPct = Number(data.signal) || 0
+      root.ipAddress = data.ipv4 || "-"; root.gateway = data.gateway || "-"; root.dnsServers = data.dns || []
+      root.ipv4Method = data.ipv4Method || ""
+      root.statusError = ""
+    } catch (error) { root.statusError = "NetworkManager returned invalid status." }
   }
   function refresh() { if (!statusProc.running) statusProc.running = true }
   function scan() {
@@ -176,18 +191,7 @@ Singleton {
     id: statusProc; command: [root.backend, "status"]
     stdout: StdioCollector { id: statusOut }
     onStarted: root.loading = true
-    onExited: function(code) {
-      root.loading = false
-      if (code !== 0) { root.lastError = "NetworkManager status is unavailable."; return }
-      try {
-        const data = JSON.parse(statusOut.text)
-        root.wifiEnabled = data.wifiEnabled === true; root.connType = data.connectionType || "none"
-        root.iface = data.interface || ""; root.connectionState = data.connectionState || "disconnected"
-        root.profile = data.profile || ""; root.ssid = data.ssid || ""; root.signalPct = Number(data.signal) || 0
-        root.ipAddress = data.ipv4 || "-"; root.gateway = data.gateway || "-"; root.dnsServers = data.dns || []
-        root.ipv4Method = data.ipv4Method || ""
-      } catch (error) { root.lastError = "NetworkManager returned invalid status." }
-    }
+    onExited: code => root.handleStatus(code, statusOut.text)
   }
   Process {
     id: scanProc; stdout: StdioCollector { id: scanOut }
