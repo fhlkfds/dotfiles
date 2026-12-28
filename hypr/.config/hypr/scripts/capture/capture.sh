@@ -16,6 +16,18 @@
 # =============================================================================
 set -euo pipefail
 
+# Hot path: the bar polls `record status` every 30 s. Answer it from state.sh
+# alone, with no subshell, no helper command and no second script start. The
+# dispatch below still routes every other record action to record.sh.
+if [[ ${1:-} == @(record|rec) && ${2:-} == status ]]; then
+  _state_dir=${BASH_SOURCE[0]%/*}
+  [[ $_state_dir != "${BASH_SOURCE[0]}" ]] || _state_dir=.
+  # shellcheck source=hypr/.config/hypr/scripts/capture/state.sh
+  source "$_state_dir/state.sh"
+  record_status
+  exit 0
+fi
+
 _dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 SUB="${1:-menu}"

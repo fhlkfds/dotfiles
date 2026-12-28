@@ -499,22 +499,32 @@ status_windows() {
     printf 'off\n'
     return
   fi
+  if ((bar)); then
+    # One fresh docker call is the whole probe. A failed call (daemon down,
+    # no access), no container, or any state but "running" is "off", and RDP
+    # is only worth a probe once the container runs.
+    local state=""
+    if has docker; then
+      state=$(docker ps --all --format '{{.State}}' \
+        --filter "label=com.docker.compose.project=$PROJECT_NAME" \
+        --filter 'label=com.docker.compose.service=windows' 2>/dev/null) || state=""
+      state=${state%%$'\n'*}
+    fi
+    if [[ "$state" != running ]]; then
+      printf 'off\n'
+    elif port_open "$port"; then
+      printf 'ready\n'
+    else
+      printf 'starting\n'
+    fi
+    return
+  fi
   if has docker && docker compose version >/dev/null 2>&1 && docker_ready; then
     docker_state=available
     if [[ "$configured" == yes ]]; then
       container=$(container_status)
       port_open "$port" && rdp=ready
     fi
-  fi
-  if ((bar)); then
-    if [[ "$container" != running ]]; then
-      printf 'off\n'
-    elif [[ "$rdp" == ready ]]; then
-      printf 'ready\n'
-    else
-      printf 'starting\n'
-    fi
-    return
   fi
   printf 'Installed:     %s\n' "$configured"
   printf 'Docker:        %s\n' "$docker_state"

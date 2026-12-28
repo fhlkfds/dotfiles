@@ -17,24 +17,24 @@ hl.on("hyprland.start", function()
     -- a start-hyprland session never reaches, so without this those requests
     -- fail with "Not Authorized".
     start("systemctl --user start hyprpolkitagent.service")
-    -- Night-light schedule (Super+Shift+N). Started, not enabled, for the same
-    -- reason: it should only run inside a Hyprland session.
-    start("systemctl --user start night-light-schedule.timer")
-    -- Weather and sunset follow the IP address's location, looked up once
-    -- per login.
-    start("systemctl --user start --no-block location-detect.service")
-    -- Wallpaper sync between machines through the dotfiles repository.
-    start("systemctl --user start wallpaper-sync.timer wallpaper-sync.path")
+    -- One non-blocking systemctl call starts the unconditional units that
+    -- need no ordering against each other, instead of three client starts:
+    -- the night-light schedule (Super+Shift+N), the IP-based location lookup
+    -- that weather and sunset follow (once per login), and wallpaper sync
+    -- between machines through the dotfiles repository. They are started, not
+    -- enabled, because they should only run inside a Hyprland session.
+    start("systemctl --user start --no-block night-light-schedule.timer location-detect.service wallpaper-sync.timer wallpaper-sync.path")
     -- Live dictation captions, only when turned on in the menu (enabled).
     -- Enabling wants graphical-session.target, which this session never reaches.
     start("systemctl --user -q is-enabled voice-captions.service && systemctl --user start --no-block voice-captions.service")
+    -- Kitty is first so the terminal appears earliest.
+    start("kitty", { workspace = "1 silent" })
     start("helium-browser", { workspace = "2 silent" })
     start("spotify", { workspace = "9 silent" })
     start("virt-manager", { workspace = "6 silent" })
     start("hermes", { workspace = "6 silent" })
     start("obsidian", { workspace = "3 silent" })
     start("t3code", { workspace = "4 silent" })
-    start("kitty", { workspace = "1 silent" })
     start("udiskie --automount --notify --no-tray")
     -- Computer-use daemon. It must run inside the Hyprland session to see the
     -- display and the AT-SPI accessibility bus; SSH clients only proxy to its

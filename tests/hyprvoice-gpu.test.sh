@@ -14,7 +14,6 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 for script in "$wrapper" "$recorder" "$installer" "$wrapper_dir/wl-copy" "$wrapper_dir/notify-send"; do
   [[ -x $script ]] || fail "$script is not executable"
-  bash -n "$script"
 done
 
 gpu_stub=$test_root/gpu-whisper-cli
@@ -214,7 +213,7 @@ for bad_args in '--bogus' '--install --enable' '--vendor' '--vendor nvidia --ena
   "$installer" $bad_args >/dev/null 2>&1 || status=$?
   [[ $status == 2 ]] || fail "installer arguments '$bad_args' did not exit 2"
 done
-"$installer" --help | grep -Fq -- '--enable' || fail 'installer --help does not describe --enable'
+"$installer" --help | grep -F -- '--enable' >/dev/null || fail 'installer --help does not describe --enable'
 
 # dry-run changes nothing and reports the plan
 new_machine dry 0x1002

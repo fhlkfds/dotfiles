@@ -6,6 +6,9 @@ Scope {
   // server and persistence restoration are ready as early as possible.
   readonly property var service: NotificationService
 
+  // Notification keys reach the service directly; see NotificationShortcuts.
+  NotificationShortcuts {}
+
   Variants {
     model: Quickshell.screens
     NotificationOverlay {
