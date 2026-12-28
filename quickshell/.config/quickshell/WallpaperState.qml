@@ -2,6 +2,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "wallpaper/WallpaperLogic.js" as WallpaperLogic
 
 // Wallpaper data and actions for the shared cover-flow picker.
 Singleton {
@@ -115,9 +116,36 @@ Singleton {
     root.cleanup()
   }
 
+  // Search and cleanup share the backend's files, so they never overlap: cleanup
+  // stops the running search (TERM) and waits for it to exit, and a search
+  // requested meanwhile waits for the cleanup. pumpBackend starts what is due.
+  property bool cleanupWanted: false
+  property var queuedSearch: null
+  property bool searchStopped: false
+
   function cleanup() {
-    if (!cleanupProc.running)
+    if (searchProc.running || root.queuedSearch !== null)
+      root.loading = false
+    root.queuedSearch = null
+    if (searchProc.running && !root.searchStopped) {
+      root.searchStopped = true
+      searchProc.running = false
+    }
+    root.cleanupWanted = true
+    root.pumpBackend()
+  }
+
+  function pumpBackend() {
+    if (searchProc.running || cleanupProc.running)
+      return
+    if (root.cleanupWanted) {
+      root.cleanupWanted = false
       cleanupProc.running = true
+    } else if (root.queuedSearch !== null) {
+      searchProc.command = root.queuedSearch
+      root.queuedSearch = null
+      searchProc.running = true
+    }
   }
 
   Process {
@@ -125,6 +153,7 @@ Singleton {
     command: [root.backend, "cleanup"]
     stdout: StdioCollector {}
     stderr: StdioCollector {}
+    onExited: root.pumpBackend()
   }
 
   function refresh() {
@@ -136,7 +165,11 @@ Singleton {
 
   Process {
     id: indexProc
-    command: [root.backend, "index"]
+    command: [root.backend, "index", "--paths"]
+    // The last listing we built entries from. An unchanged library prints the
+    // same text, so the list is kept instead of rebuilt. null until one parses:
+    // an empty output is an error, never "unchanged".
+    property var lastText: null
     stdout: StdioCollector { id: indexOut }
     stderr: StdioCollector { id: indexErr }
     onExited: function (code) {
@@ -147,10 +180,13 @@ Singleton {
         return
       }
       try {
-        const data = JSON.parse(indexOut.text)
-        root.localItems = (data.items || []).map(item =>
-          root.entry("local", item.slug, item.name, item.wallpaper,
-                     { path: item.path }))
+        const text = indexOut.text
+        if (text !== indexProc.lastText) {
+          root.localItems = WallpaperLogic.parsePaths(text).map(path =>
+            root.entry("local", path, WallpaperLogic.nameOf(path), path,
+                       { path: path }))
+          indexProc.lastText = text
+        }
         if (root.mode === "local") {
           root.lastError = ""
           root.reselect(root.activeSlug)
@@ -229,8 +265,8 @@ Singleton {
     root.wallhavenQuery = text
     root.loading = true
     root.lastError = ""
-    searchProc.command = [root.backend, "search", text, String(pageNumber)]
-    searchProc.running = true
+    root.queuedSearch = [root.backend, "search", text, String(pageNumber)]
+    root.pumpBackend()
   }
 
   Process {
@@ -238,6 +274,11 @@ Singleton {
     stdout: StdioCollector { id: searchOut }
     stderr: StdioCollector { id: searchErr }
     onExited: function (code) {
+      const stopped = root.searchStopped
+      root.searchStopped = false
+      root.pumpBackend()
+      if (stopped)
+        return
       root.loading = false
       if (code !== 0) {
         root.lastError = searchErr.text.trim() || "Wallhaven search failed"

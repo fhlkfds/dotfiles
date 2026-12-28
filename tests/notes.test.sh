@@ -27,10 +27,20 @@ fi
 grep -Fq 'GlobalShortcut { name: "notes"' "$shell_dir/Bar.qml" || fail 'Bar.qml has no notes GlobalShortcut'
 grep -Fq 'shell(mod .. " + Z", "quick notes", "notes")' "$repo_root/hypr/.config/hypr/conf/keybindings.lua" \
   || fail 'keybindings.lua does not bind SUPER+Z to quick notes'
+# A closed panel must not keep searching: a turn after close() hides it, the query
+# is blanked, so the search lets go of its lower-cased copies, late saves and
+# listings cost nothing, and the next open has no list to rebuild. Blanking it
+# inside close() would hold up the key that closes the panel.
+sed -n '/^  function close() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -F 'Qt.callLater(blankSearch)' >/dev/null \
+  || fail 'NotesState.close() does not blank the search'
+grep -Fq 'function blankSearch() {' "$shell_dir/NotesState.qml" \
+  && sed -n '/^  function blankSearch() {/,/^  }/p' "$shell_dir/NotesState.qml" | grep -F 'if (!panelVisible) query = ""' >/dev/null \
+  || fail 'NotesState.blankSearch() does not blank the search of a closed panel'
 printf 'ok: notes static checks\n'
 
 if command -v node >/dev/null 2>&1; then
   node "$repo_root/tests/notes.logic.test.js" "$shell_dir/notes/NotesLogic.js"
+  node "$repo_root/tests/notes.search.test.js" "$shell_dir/notes/NotesLogic.js"
 else
   printf 'skip: node is not installed, notes logic not run\n'
 fi

@@ -77,7 +77,6 @@ check('late async samples cannot reseed a closed dashboard', () => {
 check('weather hour follows response timezone independently of host TZ', () => {
   const weather = {utcOffsetSeconds: -18000};
   const w = context('WeatherState.qml', weather);
-  assert.equal(typeof w.hourAt, 'function');
   assert.equal(w.hourAt(Date.parse('2026-10-03T23:30:00Z')), '2026-10-03T18:00');
   weather.utcOffsetSeconds = 19800;
   assert.equal(w.hourAt(Date.parse('2026-10-03T23:30:00Z')), '2026-10-04T05:00');

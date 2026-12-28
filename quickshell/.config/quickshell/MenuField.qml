@@ -9,6 +9,8 @@ FocusScope {
   property string hint: ""
   property bool secret: false
   signal accepted()
+  signal edited()
+  function selectAll() { input.selectAll() }
 
   implicitWidth: Theme.fs(150)
   implicitHeight: Theme.fs(32)
@@ -46,6 +48,7 @@ FocusScope {
     selectedTextColor: Theme.accentInk
     font.family: Theme.uiFamily
     font.pixelSize: Theme.fs(13)
+    onTextEdited: root.edited()
     onAccepted: root.accepted()
   }
 }
