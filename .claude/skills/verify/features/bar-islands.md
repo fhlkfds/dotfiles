@@ -45,8 +45,9 @@ Preconditions:
   words. Exit code 124 is normal, because the smoke
   never quits.
 - **Check the left island.** Run
-  `$V smoke Workspaces --expect 'ok: workspaces smoke'`. Expect PASS with 10
-  ok lines. The workspace logic also has
+  `$V smoke Workspaces --expect 'ok: workspaces smoke'`. Expect PASS with 16
+  assertion lines plus the final success line, among them that a badge
+  entering or leaving keeps the other badges. The workspace logic also has
   `$V run --label workspaces-test -- bash tests/workspaces-module.test.sh`.
 - **Check the centre group.** Run
   `$V smoke BarCenter --expect 'bar centre smoke: ok'`. Expect PASS with 10
