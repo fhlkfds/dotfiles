@@ -1,0 +1,4 @@
+module Quickshell
+singleton Quickshell 1.0 Quickshell.qml
+singleton FakeBackend 1.0 FakeBackend.qml
+Singleton 1.0 Singleton.qml

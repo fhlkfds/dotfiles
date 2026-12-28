@@ -36,18 +36,34 @@ function variantPath(path, tag, date) {
   return path.replace(/\.md$/, "") + "-" + tag + "-" + clockStamp(date) + ".md"
 }
 
-function filledLines(text) {
-  return text.split("\n").map(function (line) { return line.trim() })
-    .filter(function (line) { return line !== "" })
+// Calls take(line) with each line that has text, trimmed, until it returns true.
+// A row only needs the start of a note, so this stops early instead of
+// splitting all 100000 characters.
+function eachFilledLine(text, take) {
+  for (var start = 0; start <= text.length;) {
+    var end = text.indexOf("\n", start)
+    if (end === -1) end = text.length
+    var line = text.slice(start, end).trim()
+    start = end + 1
+    if (line !== "" && take(line)) return
+  }
 }
 
 function title(text) {
-  var lines = filledLines(text)
-  return lines.length === 0 ? "Empty note" : lines[0].replace(/^#+\s+/, "").slice(0, 200)
+  var first = ""
+  eachFilledLine(text, function (line) { first = line; return true })
+  return first === "" ? "Empty note" : first.replace(/^#+\s+/, "").slice(0, 200)
 }
 
 function preview(text) {
-  return filledLines(text).slice(1).join(" ").slice(0, 200)
+  var rest = [], size = 0, skipped = false
+  eachFilledLine(text, function (line) {
+    if (!skipped) { skipped = true; return false }
+    rest.push(line)
+    size += line.length + 1
+    return size > 200
+  })
+  return rest.join(" ").slice(0, 200)
 }
 
 function age(mtime, now) {
@@ -60,14 +76,64 @@ function age(mtime, now) {
   return then.getFullYear() === new Date(now).getFullYear() ? day : day + ", " + then.getFullYear()
 }
 
+// What the search in progress has lower-cased, so the next key does not do it
+// again. Lower-casing a note costs as much as scanning it, and the old code did
+// it for every note on every key. The copy for row `at` is good while that row
+// still holds the same text, which is checked on every use, so an edit, a file
+// another program rewrote, a note that moved or a list reordered in place can
+// never be answered from an old copy. A blank search keeps nothing, and a new
+// list takes over only the copies of notes that kept their path and text, so
+// removed and replaced notes are not retained.
+var lowered = null
+
+function lowerCopies(notes) {
+  if (lowered !== null && lowered.notes === notes) return lowered
+  var texts = new Array(notes.length)
+  var lows = new Array(notes.length)
+  if (lowered !== null) {
+    var earlier = new Map()
+    lowered.notes.forEach(function (note, at) {
+      if (lowered.lows[at] !== undefined && lowered.texts[at] === note.text) earlier.set(note.path, at)
+    })
+    notes.forEach(function (note, at) {
+      var was = earlier.get(note.path)
+      if (was !== undefined && lowered.texts[was] === note.text) {
+        texts[at] = note.text
+        lows[at] = lowered.lows[was]
+      }
+    })
+  }
+  lowered = { notes: notes, texts: texts, lows: lows }
+  return lowered
+}
+
 // Every word has to appear somewhere in the note, in any order.
 function matching(notes, query) {
   var words = query.toLowerCase().split(/\s+/).filter(function (word) { return word !== "" })
-  if (words.length === 0) return notes
-  return notes.filter(function (note) {
-    var text = note.text.toLowerCase()
-    return words.every(function (word) { return text.indexOf(word) !== -1 })
-  })
+  if (words.length === 0) {
+    lowered = null
+    return notes
+  }
+  var copies = lowerCopies(notes)
+  var found = []
+  for (var at = 0; at < notes.length; at++) {
+    var note = notes[at]
+    var text = copies.lows[at]
+    if (text === undefined || copies.texts[at] !== note.text) {
+      text = note.text.toLowerCase()
+      copies.texts[at] = note.text
+      copies.lows[at] = text
+    }
+    var hit = true
+    for (var w = 0; w < words.length; w++) {
+      if (text.indexOf(words[w]) === -1) {
+        hit = false
+        break
+      }
+    }
+    if (hit) found.push(note)
+  }
+  return found
 }
 
 function without(notes, path) {

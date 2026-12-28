@@ -80,4 +80,46 @@ if out=$(FIXTURE_LIST='not json' "$script" status --json); then
 fi
 [[ $out == *'"available":false'* ]] || fail "unreadable list status wrong: $out"
 
+# Persistence calls start a fresh Python for every notification, so they must
+# not pay for the IPC-only imports. Those load inside the commands that use them.
+key=1766700000000-1
+entry=$(printf '{"key":"%s","timestamp":1766700000000,"app":"kitty","image":"","appIcon":""}' "$key")
+out=$(printf '%s\n' "$entry" | python3 -c '
+import runpy, sys
+sys.argv = [sys.argv[1], "_write-active", sys.argv[2], "--limit", "10"]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except SystemExit as exc:
+    assert not exc.code, exc.code
+print("subprocess loaded" if "subprocess" in sys.modules else "subprocess not loaded")
+' "$script" "$key") || fail "_write-active failed: $out"
+[[ $out == 'subprocess not loaded' ]] || fail "_write-active imported subprocess: $out"
+[[ -f $XDG_STATE_HOME/hyprland-desktop/notifications/active/$key.json ]] || fail "_write-active wrote no file"
+
+# A file:// image is copied through the lazily imported URL parser.
+printf 'png!' >"$test_root/pic one.png"
+img_key=1766700000001-2
+printf '{"key":"%s","timestamp":1,"image":"file://%s/pic%%20one.png","appIcon":""}\n' "$img_key" "$test_root" \
+  | "$script" _write-active "$img_key" --limit 10 || fail "_write-active with a file:// image failed"
+copied=$XDG_STATE_HOME/hyprland-desktop/notifications/images/$img_key-image
+[[ $(<"$copied") == 'png!' ]] || fail "file:// image was not copied"
+
+# _focus asks hyprctl for the windows, then focuses the best match.
+mkdir "$test_root/bin"
+cat >"$test_root/bin/hyprctl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FIXTURE_LOG"
+case "$1" in
+  clients) printf '%s\n' '[{"address":"0x1","class":"firefox","initialClass":"firefox","focusHistoryID":0},{"address":"0x2","class":"kitty","initialClass":"kitty","focusHistoryID":3}]' ;;
+  dispatch) ;;
+esac
+STUB
+chmod +x "$test_root/bin/hyprctl"
+: >"$FIXTURE_LOG"
+printf '%s\n' "$entry" | PATH="$test_root/bin:$PATH" "$script" _focus || fail "_focus did not focus a matching window"
+grep -Fxq 'clients -j' "$FIXTURE_LOG" || fail "_focus did not list windows: $(cat "$FIXTURE_LOG")"
+grep -Fq 'address:0x2' "$FIXTURE_LOG" || fail "_focus picked the wrong window: $(cat "$FIXTURE_LOG")"
+printf '%s\n' '{"app":"nothing-matches"}' | PATH="$test_root/bin:$PATH" "$script" _focus \
+  && fail "_focus succeeded with no matching window"
+
 printf 'ok: notificationctl\n'

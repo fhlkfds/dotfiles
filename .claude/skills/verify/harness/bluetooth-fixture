@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# The shot runs in a private verify home. Keep aliases across status reads.
+set -euo pipefail
+first=11:22:33:44:55:66
+second=AA:BB:CC:DD:77:88
+case "$1" in
+  status)
+    jq -cn --arg a "$first" --arg b "$second" \
+      --arg desk "$(cat "$HOME/$first" 2>/dev/null || true)" \
+      --arg travel "$(cat "$HOME/$second" 2>/dev/null || true)" '
+      def mouse($address; $alias; $battery): {
+        address:$address, name:(if $alias == "" then "MX Master 3S" else $alias end),
+        paired:true, connected:true, trusted:true, battery:$battery, icon:"input-mouse"
+      };
+      {available:true, adapter:"AA:BB:CC:DD:EE:FF", powered:true, devices:[
+        mouse($a; $desk; 81), mouse($b; $travel; 46),
+        {address:"00:11:22:33:44:55", name:"QuietComfort 45", paired:true, icon:"audio-headphones"}
+      ]}'
+    ;;
+  rename)
+    [[ $# == 4 && $4 == AA:BB:CC:DD:EE:FF && ( $2 == "$first" || $2 == "$second" ) ]]
+    # Refuse the first save so the shot can check that retry keeps the draft.
+    if [[ ! -e "$HOME/$2" ]]; then
+      : > "$HOME/$2"
+      echo "Could not save name" >&2
+      exit 1
+    fi
+    printf '%s' "$3" > "$HOME/$2"
+    ;;
+  *) exit 2 ;;
+esac

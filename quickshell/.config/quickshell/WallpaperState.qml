@@ -116,9 +116,36 @@ Singleton {
     root.cleanup()
   }
 
+  // Search and cleanup share the backend's files, so they never overlap: cleanup
+  // stops the running search (TERM) and waits for it to exit, and a search
+  // requested meanwhile waits for the cleanup. pumpBackend starts what is due.
+  property bool cleanupWanted: false
+  property var queuedSearch: null
+  property bool searchStopped: false
+
   function cleanup() {
-    if (!cleanupProc.running)
+    if (searchProc.running || root.queuedSearch !== null)
+      root.loading = false
+    root.queuedSearch = null
+    if (searchProc.running && !root.searchStopped) {
+      root.searchStopped = true
+      searchProc.running = false
+    }
+    root.cleanupWanted = true
+    root.pumpBackend()
+  }
+
+  function pumpBackend() {
+    if (searchProc.running || cleanupProc.running)
+      return
+    if (root.cleanupWanted) {
+      root.cleanupWanted = false
       cleanupProc.running = true
+    } else if (root.queuedSearch !== null) {
+      searchProc.command = root.queuedSearch
+      root.queuedSearch = null
+      searchProc.running = true
+    }
   }
 
   Process {
@@ -126,6 +153,7 @@ Singleton {
     command: [root.backend, "cleanup"]
     stdout: StdioCollector {}
     stderr: StdioCollector {}
+    onExited: root.pumpBackend()
   }
 
   function refresh() {
@@ -237,8 +265,8 @@ Singleton {
     root.wallhavenQuery = text
     root.loading = true
     root.lastError = ""
-    searchProc.command = [root.backend, "search", text, String(pageNumber)]
-    searchProc.running = true
+    root.queuedSearch = [root.backend, "search", text, String(pageNumber)]
+    root.pumpBackend()
   }
 
   Process {
@@ -246,6 +274,11 @@ Singleton {
     stdout: StdioCollector { id: searchOut }
     stderr: StdioCollector { id: searchErr }
     onExited: function (code) {
+      const stopped = root.searchStopped
+      root.searchStopped = false
+      root.pumpBackend()
+      if (stopped)
+        return
       root.loading = false
       if (code !== 0) {
         root.lastError = searchErr.text.trim() || "Wallhaven search failed"

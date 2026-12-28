@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -13,7 +12,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import argparse
 
 
 STATIC_BINDINGS = (
@@ -286,8 +289,8 @@ def write_cache(path: Path, records: list[dict[str, Any]]) -> None:
             pass
 
 
-def parse_args() -> argparse.Namespace:
-    root = Path(__file__).resolve().parent.parent
+def build_parser(root: Path) -> argparse.ArgumentParser:
+    import argparse  # about 5 ms to import, so only when there are flags to parse
     parser = argparse.ArgumentParser()
     parser.add_argument("--binds-json", help="fixture hyprctl binds JSON")
     parser.add_argument("--replay-json", help="fixture Lua replay JSON")
@@ -299,7 +302,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true",
                         help="fixture-safe, human-readable output; never writes cache")
     parser.add_argument("--limit", type=int, default=0)
-    return parser.parse_args()
+    return parser
+
+
+def flagless_args(root: Path) -> SimpleNamespace:
+    """What build_parser(root).parse_args([]) returns; the shell passes no flags, so it skips argparse."""
+    return SimpleNamespace(binds_json=None, replay_json=None, keymap_summary=None,
+                           keybindings=root / "conf/keybindings.lua", cache_home=None,
+                           no_cache=False, debug=False, dry_run=False, limit=0)
+
+
+def parse_args() -> argparse.Namespace | SimpleNamespace:
+    root = Path(__file__).resolve().parent.parent
+    return build_parser(root).parse_args() if len(sys.argv) > 1 else flagless_args(root)
 
 
 def main() -> int:

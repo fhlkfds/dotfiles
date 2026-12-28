@@ -186,6 +186,20 @@ Open the Quickshell panel with `SUPER+ALT+M`. Close it with `SUPER+Q` or
 [desktop modes guide](docs/desktop-modes.md) for boundaries, timers, recovery,
 and all commands.
 
+## Bluetooth devices with the same name
+
+Open Bluetooth in the bar. Choose **Scan for devices** and pair each mouse.
+Two mice can report the same name. The panel shows the end of each Bluetooth
+address beside matching names. Turn one mouse off and watch which row moves
+to Paired if you need to tell them apart.
+
+Click the name or the three dots, or right-click the row. Type a name and
+press Enter. BlueZ saves that name on this computer. **Restore original name**
+clears it. **Forget device** removes the pairing after you confirm.
+
+Run `bash tests/bluetooth-control.test.sh` for the command and panel tests.
+The verification helper's `shot bluetooth` uses two simulated mice.
+
 ## AirPods battery in the Bluetooth panel
 
 Keep LibrePods running (its `--hide` option starts it in the background). When
@@ -401,8 +415,9 @@ cannot be written as JSON, and `index` lists it under a mangled name that is
 no file.
 
 Validate with `bash tests/wallpaper-fx.test.sh`, `python3 tests/wallfx.test.py`,
-`bash tests/hypr-wallpaper-picker.test.sh` and `bash tests/wallpaper-state.test.sh`
-(the last needs `qml`, from `qt6-declarative`, and skips without it).
+and `bash tests/hypr-wallpaper-picker.test.sh`. Run `bash tests/wallpaper-state.test.sh`
+with Quickshell to check search cleanup. Run `bash tests/wallpaper-local-state.test.sh`
+with `qml` from `qt6-declarative` to check local gallery refreshes.
 
 ## Network speed test
 
@@ -1111,7 +1126,14 @@ focused monitor.
 | `Super+Alt+,` | invoke/focus newest card |
 | `Super+Shift+Alt+,` | replay the newest 10 history entries |
 
-The bindings call `notificationctl`; they contain no notification logic.
+The four keys that act on cards (`Super+,`, `Super+Shift+,`, `Super+Alt+,` and
+`Super+Shift+Alt+,`) are Hyprland global shortcuts (`quickshell:notification-*`,
+declared in `NotificationShortcuts.qml`). Hyprland hands the press to the
+running shell, which calls the same service function the IPC handler calls, so
+no helper process starts on the key. With no shell running the keys do nothing,
+as `notificationctl` did. `Super+D` still goes through `desktop-mode`. The
+commands below stay for scripts, `lmenu` and fixtures, and reach the same
+functions over IPC.
 
 ```bash
 notificationctl dismiss-one
@@ -1204,6 +1226,7 @@ notify-send -u low "Low urgency" "At least five seconds"
 notify-send -u critical "Critical" "Dismiss explicitly"
 
 # Headless QML and unit checks from the repository root
+bash tests/notification-shortcuts.test.sh
 QT_QPA_PLATFORM=offscreen quickshell -p quickshell/.config/quickshell/NotificationSmoke.qml
 python3 -m unittest discover -s quickshell/.config/quickshell/notifications/tests -p 'test_*.py'
 node quickshell/.config/quickshell/notifications/tests/notification_logic.test.js
