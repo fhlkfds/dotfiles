@@ -79,7 +79,7 @@ def make_cfg(ctl, n, sel, steps, screens=1, bad=None, delay=0):
     pickers = []
     for s in range(screens):
         pickers += [{"screen": f"S{s}", "ctl": "theme"}, {"screen": f"S{s}", "ctl": "wall"}]
-    wall = [{"slug": r["slug"], "name": r["name"], "wallpaper": r["wallpaper"], "path": r["path"]} for r in rows]
+    wall = [{"slug": r["path"] or r["slug"], "name": r["name"], "wallpaper": r["wallpaper"], "path": r["path"]} for r in rows]
     full = n + (1 if ctl == "wall" else 0)   # the wallpaper list always ends with its "Search Wallhaven" entry
     out = []
     for s in steps:
@@ -538,12 +538,16 @@ def main():
             safely(f"{ctl} after first fill", an_after_first_fill, ev, ctl)
 
             # -- filters, centre changes, close and reopen during the first wave ---------------------------------
+            # Local wallpaper names now come from the file, not the synthetic theme label.
+            one = "t03" if ctl == "theme" else pathlib.Path(files[3]).name
+            partial = "t1" if ctl == "theme" else pathlib.Path(files[10]).name[:3]
+            min_matches = 2 if ctl == "wall" else 1  # Wallhaven search is always present.
             cases = {
                 "filter to none, to one, clear": open_settle + [{"op": "key", "text": "z"}, {"op": "sleep", "ms": 30},
-                    {"op": "clearq"}, {"op": "settle", "timeout": 20000}, {"op": "key", "text": "t0"}, {"op": "key", "text": "3"},
-                    {"op": "settle", "n": 1, "timeout": 20000}, {"op": "clearq"}, {"op": "settle", "timeout": 20000}],
-                "filter typed during the first wave": [{"op": "open"}, {"op": "sleep", "ms": 40}, {"op": "key", "text": "t1"},
-                    {"op": "settle", "n": 1, "timeout": 20000}, {"op": "clearq"}, {"op": "settle", "timeout": 20000}],
+                    {"op": "clearq"}, {"op": "settle", "timeout": 20000}, {"op": "key", "text": one[:-1]}, {"op": "key", "text": one[-1]},
+                    {"op": "settle", "n": min_matches, "timeout": 20000}, {"op": "clearq"}, {"op": "settle", "timeout": 20000}],
+                "filter typed during the first wave": [{"op": "open"}, {"op": "sleep", "ms": 40}, {"op": "key", "text": partial},
+                    {"op": "settle", "n": min_matches, "timeout": 20000}, {"op": "clearq"}, {"op": "settle", "timeout": 20000}],
                 "centre changes during the first wave": [{"op": "open"}, {"op": "sleep", "ms": 20}, {"op": "jump", "delta": 5},
                     {"op": "settle", "timeout": 20000}],
                 "close and reopen during the first wave": [{"op": "open"}, {"op": "sleep", "ms": 10}, {"op": "close"},

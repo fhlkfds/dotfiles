@@ -2,6 +2,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "wallpaper/WallpaperLogic.js" as WallpaperLogic
 
 // Wallpaper data and actions for the shared cover-flow picker.
 Singleton {
@@ -164,7 +165,11 @@ Singleton {
 
   Process {
     id: indexProc
-    command: [root.backend, "index"]
+    command: [root.backend, "index", "--paths"]
+    // The last listing we built entries from. An unchanged library prints the
+    // same text, so the list is kept instead of rebuilt. null until one parses:
+    // an empty output is an error, never "unchanged".
+    property var lastText: null
     stdout: StdioCollector { id: indexOut }
     stderr: StdioCollector { id: indexErr }
     onExited: function (code) {
@@ -175,10 +180,13 @@ Singleton {
         return
       }
       try {
-        const data = JSON.parse(indexOut.text)
-        root.localItems = (data.items || []).map(item =>
-          root.entry("local", item.slug, item.name, item.wallpaper,
-                     { path: item.path }))
+        const text = indexOut.text
+        if (text !== indexProc.lastText) {
+          root.localItems = WallpaperLogic.parsePaths(text).map(path =>
+            root.entry("local", path, WallpaperLogic.nameOf(path), path,
+                       { path: path }))
+          indexProc.lastText = text
+        }
         if (root.mode === "local") {
           root.lastError = ""
           root.reselect(root.activeSlug)

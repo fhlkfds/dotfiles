@@ -15,6 +15,8 @@ QtObject {
     fb.spawnLog.push(cmd.join(" "))
     if (cmd.length >= 3 && String(cmd[2]) === "index" && String(cmd[3]) === "--json")
       return {out: JSON.stringify(fb.themeIndex), err: "", code: 0, delay: fb.indexDelay}
+    if (cmd.length === 3 && String(cmd[1]) === "index" && last === "--paths")
+      return {out: JSON.stringify(fb.wallIndex.items.map(row => row.path)), err: "", code: 0, delay: fb.indexDelay}
     if (cmd.length === 2 && String(cmd[1]) === "index")
       return {out: JSON.stringify(fb.wallIndex), err: "", code: 0, delay: fb.indexDelay}
     return {out: "", err: "", code: 0, delay: 1}

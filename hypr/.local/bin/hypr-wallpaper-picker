@@ -165,6 +165,59 @@ download_previews() {
     return 0
 }
 
+# `index --paths`: the same files in the same order as list_wallpapers, as one
+# compact JSON array of paths. Each item is the full path; the name is the part
+# after the last "/". It is a fraction of the text and skips jq (whose -Rs read
+# can split a multi-byte name at a buffer edge). Names may hold any byte but "/"
+# and NUL. A path that is not valid UTF-8 cannot be a JSON string, nor an
+# argument the shell can hand back to `apply`, so it is left out rather than
+# listed under a different name.
+sorted_wallpaper_paths() {
+    { find -L "$wallpaper_dir" -type f \( -iname '*.jpg' -o -iname '*.png' \) \
+        -print0 2>/dev/null || :; } | sort -z -f
+}
+
+list_wallpaper_paths() {
+    local json st rc
+    # grep keeps the paths that are valid UTF-8 (in a UTF-8 locale `.` does not
+    # match a bad byte), and sed then escapes the only characters JSON needs
+    # escaped: `"`, `\` and control characters. grep exits 1 when it keeps
+    # nothing, which is an empty list, not a failure. If the locale is missing
+    # grep keeps everything; the text will then not convert to UTF-16 (which
+    # also refuses what is past U+10FFFF), and python redoes the list, dropping
+    # the names that are not UTF-8. A real U+FFFD name is valid and kept.
+    json="$(sorted_wallpaper_paths | LC_ALL=C.UTF-8 grep -z -a -x -e '.*' | LC_ALL=C sed -z \
+        -e 's/[\\"]/\\&/g' \
+        -e '/[\x01-\x1f]/{s/\x01/\\u0001/g;s/\x02/\\u0002/g;s/\x03/\\u0003/g;s/\x04/\\u0004/g;s/\x05/\\u0005/g;s/\x06/\\u0006/g;s/\x07/\\u0007/g;s/\x08/\\b/g;s/\x09/\\t/g;s/\x0a/\\n/g;s/\x0b/\\u000b/g;s/\x0c/\\f/g;s/\x0d/\\r/g;s/\x0e/\\u000e/g;s/\x0f/\\u000f/g;s/\x10/\\u0010/g;s/\x11/\\u0011/g;s/\x12/\\u0012/g;s/\x13/\\u0013/g;s/\x14/\\u0014/g;s/\x15/\\u0015/g;s/\x16/\\u0016/g;s/\x17/\\u0017/g;s/\x18/\\u0018/g;s/\x19/\\u0019/g;s/\x1a/\\u001a/g;s/\x1b/\\u001b/g;s/\x1c/\\u001c/g;s/\x1d/\\u001d/g;s/\x1e/\\u001e/g;s/\x1f/\\u001f/g}' \
+        -e 's/^/,"/;s/$/"/;1s/^,//' | tr -d '\0'
+        st=("${PIPESTATUS[@]}")
+        ((st[0] == 0 && st[2] == 0 && st[3] == 0)) || exit 1
+        exit $((st[1] == 1 ? 3 : st[1])))"
+    rc=$?
+    case $rc in
+        0) ;;
+        3) [[ -z "$json" ]] || return 1 ;;
+        *) return 1 ;;
+    esac
+    if ! iconv -f UTF-8 -t UTF-16LE <<< "$json" >/dev/null 2>&1; then
+        json="$(sorted_wallpaper_paths | python3 -I -S -c '
+import json, sys
+paths = []
+for raw in sys.stdin.buffer.read().split(b"\0"):
+    if raw:
+        try:
+            paths.append(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            pass
+sys.stdout.buffer.write(
+    json.dumps(paths, ensure_ascii=False, separators=(",", ":"))[1:-1].encode("utf-8"))
+'
+        st=("${PIPESTATUS[@]}"); ((st[0] == 0 && st[1] == 0)))" || return 1
+    fi
+    [[ -n "$json" ]] || notify "No JPG or PNG wallpapers found"
+    printf '[%s]\n' "$json"
+}
+
 search_wallhaven() {
     # Optional paths after $2 are removed too if the search is cancelled.
     local query="$1" page="$2" response_tmp preview_tmp output_tmp ids_json status
@@ -466,7 +519,7 @@ activate_wallhaven() {
 }
 
 usage() {
-    printf 'usage: hypr-wallpaper-picker [index|search QUERY PAGE|apply PATH|activate ID URL|current|restore|cleanup]\n' >&2
+    printf 'usage: hypr-wallpaper-picker [index [--paths]|search QUERY PAGE|apply PATH|activate ID URL|current|restore|cleanup]\n' >&2
     return 2
 }
 
@@ -474,8 +527,13 @@ main() {
     local command="${1:-}"
     case "$command" in
         index)
-            (($# == 1)) || { usage; return; }
-            list_wallpapers
+            if (($# == 1)); then
+                list_wallpapers
+            elif (($# == 2)) && [[ "$2" == --paths ]]; then
+                list_wallpaper_paths
+            else
+                usage
+            fi
             ;;
         search)
             (($# == 3)) || { usage; return; }
