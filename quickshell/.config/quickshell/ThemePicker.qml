@@ -157,13 +157,12 @@ PanelWindow {
 
       // Only the neighbourhood is built. Everything past the radius is neither
       // instantiated nor allowed to fetch a wallpaper.
-      // How many slices exist at once, and where the centre sits among them.
-      // Deriving `half` from the actual built count (rather than assuming the
-      // full 2*radius+1) is what keeps the selected item in the middle when a
-      // filter has narrowed the set to fewer items than the radius.
+      // How many slices exist at once. The centre sits at built / 2 (see `offset`
+      // below), taken from the actual built count rather than assuming the full
+      // 2*radius+1: that keeps the selected item in the middle when a filter has
+      // narrowed the set to fewer items than the radius.
       readonly property int built:
         Math.min(panel.count, 2 * Theme.coverVisibleRadius + 1)
-      readonly property int half: Math.floor(carousel.built / 2)
 
       Repeater {
         id: rep
@@ -176,7 +175,12 @@ PanelWindow {
           // Offset from the selected item. The window of built slices follows
           // the selection rather than the start of the model, and wraps the same
           // way navigation does -- so there is always something either side.
-          readonly property int offset: sliceItem.index - carousel.half
+          // Read from `built` directly: a separate `half` binding is refreshed only
+          // after the Repeater has made its first delegates, so those saw a stale
+          // centre and were pointed at the wrong wallpapers (and the first slice
+          // showed as the selected card) until it caught up.
+          readonly property int offset:
+            sliceItem.index - Math.floor(carousel.built / 2)
           readonly property int modelIndex:
             panel.count > 0
               ? ((panel.current + sliceItem.offset) % panel.count + panel.count) % panel.count
