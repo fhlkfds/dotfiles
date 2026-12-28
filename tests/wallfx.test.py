@@ -86,6 +86,39 @@ check(abs((ranks <= 0.3 * 65535).mean() - 0.3) < 0.01, "the covered area grows e
 check(int(np.asarray(Image.open(smooth))[..., 0].max()) == 0,
       "the smooth twin keeps its 16 bits in G and B, R free")
 
+
+def zlib_level_bits(path):
+    """FLEVEL of the PNG's zlib stream: 0 = fastest (level 0-1), 2 = default, 3 = best."""
+    data = Path(path).read_bytes()
+    pos = 8
+    while pos < len(data):
+        size, kind = int.from_bytes(data[pos:pos + 4], "big"), data[pos + 4:pos + 8]
+        if kind == b"IDAT":
+            return data[pos + 9] >> 6
+        pos += 12 + size
+    return None
+
+
+# The pair is written with fast compression (level 1): the pixels must come back
+# exactly, the encoder must stay on the fast setting, and the files must not
+# grow past the raw pixels.
+pair_map = (np.arange(480 * 270, dtype=np.uint32).reshape(270, 480) * 7919 % 65536).astype(np.uint16)
+pair_a, pair_b = tmp / "pair" / "m.png", tmp / "pair" / "s.png"
+pair_a.parent.mkdir(parents=True, exist_ok=True)
+fx = load()
+fx._write_pair(str(pair_a), str(pair_b), pair_map)
+want_map = np.zeros((270, 480, 3), np.uint8)
+want_map[..., 0], want_map[..., 1] = pair_map >> 8, pair_map & 255
+want_smooth = fx._rgb16(fx._blur(pair_map.astype(np.float64) / 65535.0, 2.5))
+check(np.array_equal(np.asarray(Image.open(pair_a)), want_map)
+      and np.array_equal(np.asarray(Image.open(pair_b)), want_smooth),
+      "the cached pair decodes to exactly the intended pixels")
+check(zlib_level_bits(pair_a) == 0 and zlib_level_bits(pair_b) == 0,
+      "the pair is written with fast PNG compression")
+check(max(pair_a.stat().st_size, pair_b.stat().st_size) <= 480 * 270 * 3 + 1024,
+      "a cached map is never larger than its raw pixels")
+check(not list(pair_a.parent.glob("*.tmp.png")), "writing a pair leaves no temporary file")
+
 # The pool slot used by a change is redrawn behind it, so patterns never repeat.
 before = field.read_bytes()
 deadline = time.time() + 30

@@ -189,10 +189,11 @@ def _write_pair(path, smooth_path, a):
     smooth = _blur(a.astype(np.float64) / 65535.0, 2.5)
     # A temporary name per process: a warm-up, a change and a renewal can write
     # the same slot at once, and with a shared name the second replace finds
-    # its file already gone.
+    # its file already gone. Level 1 compression: the default level 6 took ~90 ms
+    # of a ~110 ms pair write, for files that are only ~6 % smaller.
     for dest, arr in ((path, rgb), (smooth_path, _rgb16(smooth))):
         tmp = f"{dest}.{os.getpid()}.tmp.png"
-        Image.fromarray(arr, "RGB").save(tmp)
+        Image.fromarray(arr, "RGB").save(tmp, compress_level=1)
         os.replace(tmp, dest)
 
 
