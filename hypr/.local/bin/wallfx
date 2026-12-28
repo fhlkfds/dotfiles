@@ -117,33 +117,46 @@ def _rgb16(v, extra=None):
     return rgb
 
 
-_STEPS = [(-1, 0, 1.0), (1, 0, 1.0), (0, -1, 1.0), (0, 1, 1.0),
-          (-1, -1, 1.4142), (1, -1, 1.4142), (-1, 1, 1.4142), (1, 1, 1.4142)]
-
-
 def _arrival(cost, seeds, gw, gh):
-    """Dijkstra over a gw x gh cost grid from (index, start time) seeds."""
-    arrival = [float("inf")] * (gw * gh)
+    """Dijkstra over a gw x gh cost grid from (index, start time) seeds.
+
+    The grid is padded with a ring of infinite-cost cells, so the 8 neighbours
+    of any cell are plain offsets and need no bounds checks. A step into the
+    ring can never win (its cost is infinite), and padded indices keep the
+    raster order of the real ones, so the times, and the heap's tie order, are
+    exactly those of the unpadded grid."""
+    inf = float("inf")
+    w = gw + 2
+    padded = [inf] * (w * (gh + 2))
+    for y in range(gh):
+        o = (y + 1) * w + 1
+        padded[o:o + gw] = cost[y * gw:(y + 1) * gw]
+    steps = [(-1, 1.0), (1, 1.0), (-w, 1.0), (w, 1.0),
+             (-w - 1, 1.4142), (1 - w, 1.4142), (w - 1, 1.4142), (w + 1, 1.4142)]
+    arrival = [inf] * len(padded)
     heap = []
     for i, t0 in seeds:
+        i += 2 * (i // gw) + w + 1
         arrival[i] = t0
         heap.append((t0, i))
     heapq.heapify(heap)
+    pop, push = heapq.heappop, heapq.heappush
     while heap:
-        t, i = heapq.heappop(heap)
+        t, i = pop(heap)
         if t != arrival[i]:
             continue
-        x, y = i % gw, i // gw
-        ci = cost[i]
-        for dx, dy, d in _STEPS:
-            nx, ny = x + dx, y + dy
-            if 0 <= nx < gw and 0 <= ny < gh:
-                j = ny * gw + nx
-                cand = t + (ci + cost[j]) * 0.5 * d
-                if cand < arrival[j]:
-                    arrival[j] = cand
-                    heapq.heappush(heap, (cand, j))
-    return arrival
+        ci = padded[i]
+        for o, d in steps:
+            j = i + o
+            cand = t + (ci + padded[j]) * 0.5 * d
+            if cand < arrival[j]:
+                arrival[j] = cand
+                push(heap, (cand, j))
+    out = []
+    for y in range(gh):
+        o = (y + 1) * w + 1
+        out += arrival[o:o + gw]
+    return out
 
 
 def _ranked(arrival, shape):
