@@ -54,26 +54,111 @@ require_mac() {
   }
 }
 
+# Status runs every 1-2 seconds, and each helper process (grep, sed, a pipe's
+# extra shell) costs about a millisecond, so listings and `info` dumps are
+# parsed with shell builtins only. A status run starts the bluetoothctl, upower
+# and busctl probes and jq (one to build the JSON, three when the LibrePods
+# fallback also reads the tray tooltip). A cold run that writes the icon cache
+# adds mkdir and mv.
+#
+# The builtins must read text exactly as the grep and sed they replaced did:
+#  * Text is split with mapfile. `read` does not see the newline after a
+#    multibyte character cut short (BlueZ truncates names at 248 bytes), so it
+#    would join that line to the next one and lose it.
+#  * grep skips a line that has an encoding error in the current locale, and
+#    sed's `.` never matches one. valid_line is true for the lines they accept.
+#  * The field regexes are the sed expressions, character for character.
+
+readonly device_line_re='^Device (([[:xdigit:]]{2}:){5}[[:xdigit:]]{2})( |$)'
+readonly icon_re='^[[:space:]]*Icon:[[:space:]]*(.*[^[:space:]])[[:space:]]*$'
+readonly trusted_re='^[[:space:]]*Trusted:[[:space:]]*(.*[^[:space:]])[[:space:]]*$'
+readonly battery_re='^[[:space:]]*Battery Percentage:[[:space:]]*0x([[:xdigit:]]+).*$'
+readonly upower_percentage_re='^[[:space:]]*percentage:[[:space:]]*([[:digit:]]{1,3})(\.[[:digit:]]+)?%.*$'
+
+# A UTF-8 locale reads e-acute (C3 A9) as one character, the C locale as two.
+utf8_locale=false
+[[ $'\xc3\xa9' =~ ^.$ ]] && utf8_locale=true
+
+# True when LINE has no encoding error in the current locale (always true in
+# the C locale). glibc's regex accepts UTF-8 encoded surrogates (ED A0..BF xx),
+# grep does not, so those are rejected here too, in a UTF-8 locale only.
+valid_line() {
+  [[ "$1" =~ ^.*$ ]] || return 1
+  [[ "$utf8_locale" == true && "$1" == *$'\xed'* ]] || return 0
+  local LC_ALL=C
+  [[ "$1" != *$'\xed'[$'\xa0'-$'\xbf']* ]]
+}
+
+# Keep only real device lines, as grep did. device_lines OUTVAR LISTING
+#
 # `bluetoothctl devices FILTER` prints usage text instead of failing on the
-# filters an older BlueZ does not know, so every listing is reduced to real
-# device lines before it is searched.
+# filters an older BlueZ does not know, hence the filter.
 device_lines() {
-  grep -E '^Device ([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}( |$)' || true
+  local -n _device_lines_out="$1"
+  local -a _device_lines_rows
+  local line
+  _device_lines_out=""
+  mapfile -t _device_lines_rows <<< "$2"
+  for line in "${_device_lines_rows[@]}"; do
+    [[ "$line" =~ $device_line_re ]] && valid_line "$line" \
+      && _device_lines_out+="$line"$'\n'
+  done
+  return 0
 }
 
-has_device() {
-  local listing="$1" address="$2" line
-  while IFS= read -r line; do
-    [[ "$line" == "Device $address" || "$line" == "Device $address "* ]] && return 0
-  done <<< "$listing"
-  return 1
+# Record the address of every device line in an associative array.
+# index_devices SETVAR LISTING
+index_devices() {
+  local -n _index_devices_set="$1"
+  local -a _index_devices_rows
+  local line address
+  mapfile -t _index_devices_rows <<< "$2"
+  for line in "${_index_devices_rows[@]}"; do
+    [[ "$line" =~ $device_line_re ]] || continue
+    address="${BASH_REMATCH[1]}"
+    valid_line "$line" && _index_devices_set["$address"]=1
+  done
+  return 0
 }
 
-info_field() {
-  local info="$1" field="$2"
-  sed -nE "s/^[[:space:]]*${field}:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p" \
-    <<< "$info" | sed -n '1p'
+# Read the three fields status needs from one `bluetoothctl info` dump in a
+# single pass: the first non-empty Icon and Trusted values and the first
+# well-formed Battery Percentage. Sets info_icon, info_trusted, info_battery_hex.
+info_icon=""
+info_trusted=""
+info_battery_hex=""
+
+parse_info() {
+  local -a info_lines
+  local line
+  info_icon=""
+  info_trusted=""
+  info_battery_hex=""
+  mapfile -t info_lines <<< "$1"
+  for line in "${info_lines[@]}"; do
+    if [[ -z "$info_icon" && "$line" == *Icon:* && "$line" =~ $icon_re ]]; then
+      info_icon="${BASH_REMATCH[1]}"
+    elif [[ -z "$info_trusted" && "$line" == *Trusted:* && "$line" =~ $trusted_re ]]; then
+      info_trusted="${BASH_REMATCH[1]}"
+    elif [[ -z "$info_battery_hex" && "$line" == *Percentage:* && "$line" =~ $battery_re ]]; then
+      info_battery_hex="${BASH_REMATCH[1]}"
+    fi
+  done
+  return 0
 }
+
+# True when LINE reads `NAME: yes` (REGEX is that pattern). The regex needs a
+# string that is valid in the current locale, but grep only looked at the start
+# of the line, so a line with trailing garbage is retried byte-wise.
+flag_line() {
+  [[ "$1" =~ $2 ]] && return 0
+  valid_line "$1" && return 1
+  local LC_ALL=C
+  [[ "$1" =~ $2 ]]
+}
+
+readonly powered_re='^[[:space:]]*Powered:[[:space:]]+yes'
+readonly discovering_re='^[[:space:]]*Discovering:[[:space:]]+yes'
 
 # BlueZ stores Alias on a device object under its adapter. Resolve only on
 # rename, and refuse an ambiguous match instead of guessing hci0.
@@ -145,7 +230,7 @@ save_icon_cache() {
   local file dir tmp address
   file=$(icon_cache_path)
   dir=${file%/*}
-  mkdir -p "$dir" 2>/dev/null || return 0
+  [[ -d "$dir" ]] || mkdir -p "$dir" 2>/dev/null || return 0
   tmp="$file.$$"
   : > "$tmp" 2>/dev/null || return 0
   for address in "${!icon_cache[@]}"; do
@@ -156,16 +241,15 @@ save_icon_cache() {
 
 # --- battery ------------------------------------------------------------------
 
-battery_from_info() {
-  local info="$1" hex percentage
-  hex=$(sed -nE \
-    's/^[[:space:]]*Battery Percentage:[[:space:]]*0x([[:xdigit:]]+).*$/\1/p' \
-    <<< "$info" | sed -n '1p')
-  [[ -n "$hex" ]] || return 1
+# Sets `battery_value` from the parsed `Battery Percentage: 0x..` reading.
+battery_value=""
 
-  percentage=$((16#$hex))
+battery_from_info() {
+  local percentage
+  [[ -n "$info_battery_hex" ]] || return 1
+  percentage=$((16#$info_battery_hex))
   (( percentage >= 0 && percentage <= 100 )) || return 1
-  printf '%d\n' "$percentage"
+  printf -v battery_value '%d' "$percentage"
 }
 
 upower_devices=""
@@ -179,7 +263,8 @@ load_upower_devices() {
 }
 
 battery_from_upower() {
-  local address="$1" needle device details searchable percentage
+  local address="$1" needle device details searchable percentage line
+  local -a detail_lines
   load_upower_devices
   [[ -n "$upower_devices" ]] || return 1
 
@@ -193,27 +278,31 @@ battery_from_upower() {
     searchable=${searchable//:/_}
     [[ "$searchable" == *"$needle"* ]] || continue
 
-    percentage=$(sed -nE \
-      's/^[[:space:]]*percentage:[[:space:]]*([0-9]{1,3})(\.[0-9]+)?%.*$/\1/p' \
-      <<< "$details" | sed -n '1p')
+    percentage=""
+    mapfile -t detail_lines <<< "$details"
+    for line in "${detail_lines[@]}"; do
+      if [[ "$line" =~ $upower_percentage_re ]]; then
+        percentage="${BASH_REMATCH[1]}"
+        break
+      fi
+    done
     [[ "$percentage" =~ ^[0-9]{1,3}$ ]] || continue
     (( percentage >= 0 && percentage <= 100 )) || continue
-    printf '%d\n' "$percentage"
+    printf -v battery_value '%d' "$percentage"
     return 0
   done <<< "$upower_devices"
   return 1
 }
 
+# Sets `battery_value` (empty when no source knows the battery). Runs in the
+# main shell, so the upower device list is enumerated once per status run.
 device_battery() {
-  local info="$1" address="$2" percentage
-
-  if percentage=$(battery_from_info "$info"); then
-    printf '%s\n' "$percentage"
-  elif percentage=$(battery_from_upower "$address"); then
-    printf '%s\n' "$percentage"
-  else
-    return 1
-  fi
+  local address="$1"
+  battery_value=""
+  battery_from_info && return 0
+  battery_from_upower "$address" && return 0
+  battery_value=""
+  return 1
 }
 
 # LibrePods' control CLI cannot read batteries, but its standard tray tooltip
@@ -256,9 +345,16 @@ status_json() {
     exit 127
   }
 
-  local controller error adapter powered=false scanning=false
+  local controller error line adapter powered=false scanning=false
+  local -a controller_lines
   if ! controller=$(bt show 2>&1); then
-    error=$(printf '%s\n' "$controller" | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;p;q;}')
+    error=""
+    mapfile -t controller_lines <<< "$controller"
+    for line in "${controller_lines[@]}"; do
+      [[ "$line" =~ [^[:space:]] ]] || continue
+      error=${line#"${line%%[![:space:]]*}"}
+      break
+    done
     jq -cn --arg error "${error:-Bluetooth controller unavailable}" \
       '{available:false,powered:false,scanning:false,devices:[],error:$error}'
     return 0
@@ -270,14 +366,25 @@ status_json() {
   fi
 
   adapter=${BASH_REMATCH[2]^^}
-  grep -Eq '^[[:space:]]*Powered:[[:space:]]+yes' <<< "$controller" && powered=true
-  grep -Eq '^[[:space:]]*Discovering:[[:space:]]+yes' <<< "$controller" && scanning=true
+  # Each flag is matched within one line, as the grep it replaces did: a bare
+  # `Powered:` followed by `yes` on the next line is not powered.
+  mapfile -t controller_lines <<< "$controller"
+  for line in "${controller_lines[@]}"; do
+    flag_line "$line" "$powered_re" && powered=true
+    flag_line "$line" "$discovering_re" && scanning=true
+  done
 
-  local devices_raw paired_raw connected_raw trusted_raw
-  devices_raw=$(bt devices 2>/dev/null | device_lines)
-  paired_raw=$( { bt devices Paired 2>/dev/null || bt paired-devices 2>/dev/null; } | device_lines)
-  connected_raw=$(bt devices Connected 2>/dev/null | device_lines)
-  trusted_raw=$(bt devices Trusted 2>/dev/null | device_lines)
+  local listing devices_raw
+  declare -A paired_set=() connected_set=() trusted_set=()
+  listing=$(bt devices 2>/dev/null)
+  device_lines devices_raw "$listing"
+  listing=$(bt devices Paired 2>/dev/null ||
+    bt paired-devices 2>/dev/null)
+  index_devices paired_set "$listing"
+  listing=$(bt devices Connected 2>/dev/null)
+  index_devices connected_set "$listing"
+  listing=$(bt devices Trusted 2>/dev/null)
+  index_devices trusted_set "$listing"
 
   load_icon_cache
   declare -A seen=()
@@ -285,7 +392,7 @@ status_json() {
   # One tab-separated row per device, parsed by a single jq below. The previous
   # version spawned two jq processes per device to append to a JSON array.
   local rows="" prefix address upper name paired connected trusted icon info
-  local battery trusted_field airpods_count=0 airpods_address="" airpods_battery=""
+  local battery airpods_count=0 airpods_address="" airpods_battery=""
   while IFS=' ' read -r prefix address name; do
     [[ "$prefix" == Device ]] || continue
     valid_mac "$address" || continue
@@ -296,9 +403,9 @@ status_json() {
     paired=0
     connected=0
     trusted=0
-    has_device "$paired_raw" "$address" && paired=1
-    has_device "$connected_raw" "$address" && connected=1
-    has_device "$trusted_raw" "$address" && trusted=1
+    [[ -n "${paired_set[$address]:-}" ]] && paired=1
+    [[ -n "${connected_set[$address]:-}" ]] && connected=1
+    [[ -n "${trusted_set[$address]:-}" ]] && trusted=1
 
     icon=${icon_cache[$upper]:-}
     info=""
@@ -310,22 +417,21 @@ status_json() {
 
     battery=""
     if [[ -n "$info" ]]; then
-      local resolved
-      resolved=$(info_field "$info" "Icon")
-      if [[ -n "$resolved" && "$resolved" != "$icon" ]]; then
-        icon=$resolved
-        icon_cache["$upper"]=$resolved
+      parse_info "$info"
+      if [[ -n "$info_icon" && "$info_icon" != "$icon" ]]; then
+        icon=$info_icon
+        icon_cache["$upper"]=$info_icon
         icon_cache_dirty=true
       elif [[ -z "$icon" ]]; then
         # Cache the miss so an iconless device is not re-inspected every poll.
         icon_cache["$upper"]=""
         icon_cache_dirty=true
       fi
-      trusted_field=$(info_field "$info" "Trusted")
-      [[ "$trusted_field" == yes ]] && trusted=1
-      [[ "$trusted_field" == no ]] && trusted=0
+      [[ "$info_trusted" == yes ]] && trusted=1
+      [[ "$info_trusted" == no ]] && trusted=0
       if [[ "$connected" == 1 ]]; then
-        battery=$(device_battery "$info" "$address" || true)
+        device_battery "$address" || true
+        battery="$battery_value"
         if is_airpods "$info"; then
           airpods_count=$((airpods_count + 1))
           airpods_address="$upper"
@@ -355,7 +461,7 @@ status_json() {
     librepods=$(librepods_battery) || librepods='null'
   fi
 
-  printf '%s' "$rows" | jq -Rs \
+  jq -Rs \
     --arg airpods_address "$airpods_address" --argjson librepods "$librepods" \
     --arg adapter "$adapter" --argjson powered "$powered" --argjson scanning "$scanning" '
     {
@@ -385,7 +491,7 @@ status_json() {
             | .batteryLabel = "L \($librepods.left)% · R \($librepods.right)% · Case \($librepods.case)%"
           else . end)
       )
-    }'
+    }' <<< "$rows"
 }
 
 if [[ "${1:-}" == --dry-run ]]; then
