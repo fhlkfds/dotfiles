@@ -86,6 +86,39 @@ check(abs((ranks <= 0.3 * 65535).mean() - 0.3) < 0.01, "the covered area grows e
 check(int(np.asarray(Image.open(smooth))[..., 0].max()) == 0,
       "the smooth twin keeps its 16 bits in G and B, R free")
 
+
+def zlib_level_bits(path):
+    """FLEVEL of the PNG's zlib stream: 0 = fastest (level 0-1), 2 = default, 3 = best."""
+    data = Path(path).read_bytes()
+    pos = 8
+    while pos < len(data):
+        size, kind = int.from_bytes(data[pos:pos + 4], "big"), data[pos + 4:pos + 8]
+        if kind == b"IDAT":
+            return data[pos + 9] >> 6
+        pos += 12 + size
+    return None
+
+
+# The pair is written with fast compression (level 1): the pixels must come back
+# exactly, the encoder must stay on the fast setting, and the files must not
+# grow past the raw pixels.
+pair_map = (np.arange(480 * 270, dtype=np.uint32).reshape(270, 480) * 7919 % 65536).astype(np.uint16)
+pair_a, pair_b = tmp / "pair" / "m.png", tmp / "pair" / "s.png"
+pair_a.parent.mkdir(parents=True, exist_ok=True)
+fx = load()
+fx._write_pair(str(pair_a), str(pair_b), pair_map)
+want_map = np.zeros((270, 480, 3), np.uint8)
+want_map[..., 0], want_map[..., 1] = pair_map >> 8, pair_map & 255
+want_smooth = fx._rgb16(fx._blur(pair_map.astype(np.float64) / 65535.0, 2.5))
+check(np.array_equal(np.asarray(Image.open(pair_a)), want_map)
+      and np.array_equal(np.asarray(Image.open(pair_b)), want_smooth),
+      "the cached pair decodes to exactly the intended pixels")
+check(zlib_level_bits(pair_a) == 0 and zlib_level_bits(pair_b) == 0,
+      "the pair is written with fast PNG compression")
+check(max(pair_a.stat().st_size, pair_b.stat().st_size) <= 480 * 270 * 3 + 1024,
+      "a cached map is never larger than its raw pixels")
+check(not list(pair_a.parent.glob("*.tmp.png")), "writing a pair leaves no temporary file")
+
 # The pool slot used by a change is redrawn behind it, so patterns never repeat.
 before = field.read_bytes()
 deadline = time.time() + 30
@@ -117,6 +150,86 @@ check(run("pick", str(new)).stdout.splitlines()[0] == "contagion",
 Path(str(base) + ".json").write_text('{"ok": false}')
 check(run("pick", str(new)).stdout.splitlines()[0] == "contagion",
       "a wallpaper cached as having no character gets contagion")
+
+# The contagion arrival times (Dijkstra) run on a padded grid. Compare against
+# the plain bounds-checked version they replaced: every time must be identical,
+# so the maps (and their PNG bytes) for a given seed do not change.
+import heapq
+import random as pyrandom
+
+OLD_STEPS = [(-1, 0, 1.0), (1, 0, 1.0), (0, -1, 1.0), (0, 1, 1.0),
+             (-1, -1, 1.4142), (1, -1, 1.4142), (-1, 1, 1.4142), (1, 1, 1.4142)]
+
+
+def arrival_reference(cost, seeds, gw, gh):
+    arrival = [float("inf")] * (gw * gh)
+    heap = []
+    for i, t0 in seeds:
+        arrival[i] = t0
+        heap.append((t0, i))
+    heapq.heapify(heap)
+    while heap:
+        t, i = heapq.heappop(heap)
+        if t != arrival[i]:
+            continue
+        x, y = i % gw, i // gw
+        ci = cost[i]
+        for dx, dy, d in OLD_STEPS:
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < gw and 0 <= ny < gh:
+                j = ny * gw + nx
+                cand = t + (ci + cost[j]) * 0.5 * d
+                if cand < arrival[j]:
+                    arrival[j] = cand
+                    heapq.heappush(heap, (cand, j))
+    return arrival
+
+
+wallfx = load()
+rnd = pyrandom.Random(7)
+shapes = [(1, 1), (1, 7), (7, 1), (2, 2), (2, 9), (9, 2), (3, 5), (5, 3), (17, 9), (9, 17), (40, 23), (64, 64)]
+same = True
+for gw, gh in shapes:
+    n = gw * gh
+    corners = [0, gw - 1, n - gw, n - 1]
+    for trial in range(6):
+        kind = trial % 3
+        if kind == 0:      # smooth random costs, like the real noise field
+            cost = [0.12 + rnd.random() * 5 for _ in range(n)]
+        elif kind == 1:    # every cost equal: ties everywhere
+            cost = [1.0] * n
+        else:              # a few distinct integers: ties and plateaus
+            cost = [float(rnd.randrange(1, 4)) for _ in range(n)]
+        seeds = [(rnd.randrange(n), float(rnd.randrange(0, 4) if kind else rnd.random() * 3))
+                 for _ in range(rnd.randrange(1, 6))]
+        seeds += [(c, 0.0) for c in corners[:trial % 5]]              # corners and edges
+        if trial % 2:
+            seeds += [(seeds[0][0], seeds[0][1] + 1.0), (seeds[0][0], seeds[0][1] - 0.5)]  # duplicates, both orders
+        same &= wallfx._arrival(cost, seeds, gw, gh) == arrival_reference(cost, seeds, gw, gh)
+check(same, "_arrival gives the same times as the plain grid: odd shapes, ties, duplicate and corner seeds")
+check(wallfx._arrival([], [], 0, 0) == [] and wallfx._arrival([1.0, 2.0], [], 2, 1) == [float("inf")] * 2,
+      "_arrival handles an empty grid and a grid with no seeds")
+check(wallfx._arrival([1.0] * 12, [(5, 0.0)], 4, 3) == arrival_reference([1.0] * 12, [(5, 0.0)], 4, 3)
+      and len(wallfx._arrival([1.0] * 20, [(0, 0.0)], 4, 3)) == 12,
+      "_arrival returns one time per cell, extra cost entries are ignored")
+
+check(wallfx.contagion_map(11).shape == (270, 480), "the contagion map keeps its 480x270 shape")
+pairs = []
+for seed in (3, 11, 12345):
+    new_map = wallfx.contagion_map(seed)
+    new_arrival = wallfx._arrival
+    wallfx._arrival = arrival_reference
+    try:
+        old_map = wallfx.contagion_map(seed)
+    finally:
+        wallfx._arrival = new_arrival
+    pairs.append(np.array_equal(new_map, old_map))
+    if seed == 11:
+        for name, m in (("new", new_map), ("old", old_map)):
+            wallfx._write_pair(str(tmp / f"{name}.png"), str(tmp / f"{name}-smooth.png"), m)
+check(all(pairs), "contagion maps for fixed seeds equal the plain-grid maps")
+check(all((tmp / f"new{s}.png").read_bytes() == (tmp / f"old{s}.png").read_bytes() for s in ("", "-smooth")),
+      "the PNG pair written for a fixed seed is byte for byte the same")
 
 try:
     import cv2  # noqa: F401

@@ -4,7 +4,7 @@
 #
 # Sourced, never executed. Defines notification, dependency-check, path and
 # filename helpers, plus the runtime state directory. Sourcing this also sources
-# config.sh, so a caller only ever needs this one line:
+# config.sh and state.sh, so a caller only ever needs this one line:
 #
 #     source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 # =============================================================================
@@ -14,7 +14,8 @@ capture_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$capture_dir/config.sh"
 
 # Session state (pidfiles). Never the dotfiles repo, never /tmp.
-CAPTURE_RUNTIME="${XDG_RUNTIME_DIR:-/tmp}/hypr-capture"
+# shellcheck source=state.sh
+source "$capture_dir/state.sh"
 mkdir -p "$CAPTURE_RUNTIME"
 
 CAPTURE_APP="Capture"

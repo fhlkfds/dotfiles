@@ -2,6 +2,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "wallpaper/WallpaperLogic.js" as WallpaperLogic
 
 // Wallpaper data and actions for the shared cover-flow picker.
 Singleton {
@@ -18,7 +19,6 @@ Singleton {
   property string activeSlug: ""
   property string lastError: ""
   property bool loading: false
-  property bool searchCancelled: false
   property bool applying: false
   property var localItems: []
   property var resultItems: []
@@ -92,8 +92,8 @@ Singleton {
     }
     if (screenName === "")
       return
-    // Moving the panel to another screen abandons a search in flight too.
-    root.cancelSearch()
+    if (root.panelVisible && root.mode !== "local")
+      root.cleanup()
     root.panelScreen = screenName
     root.mode = "local"
     root.query = ""
@@ -118,20 +118,36 @@ Singleton {
     root.cleanup()
   }
 
-  // Leaving Wallhaven (Back, close, panel toggle) abandons a search in flight:
-  // stop it, and drop its exit so it cannot swap results in or show an error.
-  function cancelSearch() {
-    if (!searchProc.running)
-      return
-    root.searchCancelled = true
-    root.loading = false
-    searchProc.signal(15) // SIGTERM; the picker stops its curls and cleans up
-  }
+  // Search and cleanup share the backend's files, so they never overlap: cleanup
+  // stops the running search (TERM) and waits for it to exit, and a search
+  // requested meanwhile waits for the cleanup. pumpBackend starts what is due.
+  property bool cleanupWanted: false
+  property var queuedSearch: null
+  property bool searchStopped: false
 
   function cleanup() {
-    root.cancelSearch()
-    if (!cleanupProc.running)
+    if (searchProc.running || root.queuedSearch !== null)
+      root.loading = false
+    root.queuedSearch = null
+    if (searchProc.running && !root.searchStopped) {
+      root.searchStopped = true
+      searchProc.running = false
+    }
+    root.cleanupWanted = true
+    root.pumpBackend()
+  }
+
+  function pumpBackend() {
+    if (searchProc.running || cleanupProc.running)
+      return
+    if (root.cleanupWanted) {
+      root.cleanupWanted = false
       cleanupProc.running = true
+    } else if (root.queuedSearch !== null) {
+      searchProc.command = root.queuedSearch
+      root.queuedSearch = null
+      searchProc.running = true
+    }
   }
 
   Process {
@@ -139,6 +155,7 @@ Singleton {
     command: [root.backend, "cleanup"]
     stdout: StdioCollector {}
     stderr: StdioCollector {}
+    onExited: root.pumpBackend()
   }
 
   function refresh() {
@@ -150,7 +167,11 @@ Singleton {
 
   Process {
     id: indexProc
-    command: [root.backend, "index"]
+    command: [root.backend, "index", "--paths"]
+    // The last listing we built entries from. An unchanged library prints the
+    // same text, so the list is kept instead of rebuilt. null until one parses:
+    // an empty output is an error, never "unchanged".
+    property var lastText: null
     stdout: StdioCollector { id: indexOut }
     stderr: StdioCollector { id: indexErr }
     onExited: function (code) {
@@ -161,10 +182,13 @@ Singleton {
         return
       }
       try {
-        const data = JSON.parse(indexOut.text)
-        root.localItems = (data.items || []).map(item =>
-          root.entry("local", item.slug, item.name, item.wallpaper,
-                     { path: item.path }))
+        const text = indexOut.text
+        if (text !== indexProc.lastText) {
+          root.localItems = WallpaperLogic.parsePaths(text).map(path =>
+            root.entry("local", path, WallpaperLogic.nameOf(path), path,
+                       { path: path }))
+          indexProc.lastText = text
+        }
         if (root.mode === "local") {
           root.lastError = ""
           root.reselect(root.activeSlug)
@@ -235,10 +259,6 @@ Singleton {
   }
 
   function search(pageNumber) {
-    // A cancelled search may still be exiting, or a cleanup still deleting the
-    // runtime directory; the user can search again a moment later.
-    if (searchProc.running || cleanupProc.running)
-      return
     const text = root.mode === "query" ? root.query.trim() : root.wallhavenQuery
     if (text === "") {
       root.lastError = "Type a Wallhaven query"
@@ -247,8 +267,8 @@ Singleton {
     root.wallhavenQuery = text
     root.loading = true
     root.lastError = ""
-    searchProc.command = [root.backend, "search", text, String(pageNumber)]
-    searchProc.running = true
+    root.queuedSearch = [root.backend, "search", text, String(pageNumber)]
+    root.pumpBackend()
   }
 
   Process {
@@ -256,10 +276,11 @@ Singleton {
     stdout: StdioCollector { id: searchOut }
     stderr: StdioCollector { id: searchErr }
     onExited: function (code) {
-      if (root.searchCancelled) {
-        root.searchCancelled = false
+      const stopped = root.searchStopped
+      root.searchStopped = false
+      root.pumpBackend()
+      if (stopped)
         return
-      }
       root.loading = false
       if (code !== 0) {
         root.lastError = searchErr.text.trim() || "Wallhaven search failed"

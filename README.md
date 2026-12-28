@@ -186,6 +186,20 @@ Open the Quickshell panel with `SUPER+ALT+M`. Close it with `SUPER+Q` or
 [desktop modes guide](docs/desktop-modes.md) for boundaries, timers, recovery,
 and all commands.
 
+## Bluetooth devices with the same name
+
+Open Bluetooth in the bar. Choose **Scan for devices** and pair each mouse.
+Two mice can report the same name. The panel shows the end of each Bluetooth
+address beside matching names. Turn one mouse off and watch which row moves
+to Paired if you need to tell them apart.
+
+Click the name or the three dots, or right-click the row. Type a name and
+press Enter. BlueZ saves that name on this computer. **Restore original name**
+clears it. **Forget device** removes the pairing after you confirm.
+
+Run `bash tests/bluetooth-control.test.sh` for the command and panel tests.
+The verification helper's `shot bluetooth` uses two simulated mice.
+
 ## AirPods battery in the Bluetooth panel
 
 Keep LibrePods running (its `--hide` option starts it in the background). When
@@ -389,12 +403,25 @@ contagion, for when the model outlines a building or a bridge. Maps are cached
 in `~/.cache/wallfx`. `quickshell ipc call wallfx stats` reports the frame
 rate of the last transition.
 
-A Wallhaven search fetches its 24 preview thumbnails four at a time, which
-cuts a search from about 24 round trips to about 6. A cancelled search stops its
-downloads and removes its temporary files.
+Wallhaven searches fetch up to six previews at once. After a rate limit
+response, the picker waits for the retry and fetches remaining previews one
+at a time. Closing the panel or moving it to another monitor cancels the search.
 
-Validate with `bash tests/wallpaper-fx.test.sh`, `python3 tests/wallfx.test.py`
-and `bash tests/hypr-wallpaper-picker.test.sh`.
+The picker lists local wallpapers (JPG and PNG, symlinks followed, sorted
+ignoring case) two ways. `hypr-wallpaper-picker index` prints one JSON object
+per file, as before. `index --paths` prints the same files in the same order
+as one compact JSON array of paths: for 4,205 wallpapers under
+`~/Pictures/Wallpapers` that is 0.28 MB instead of 1.39 MB (the saving depends
+on how long the folder path is). The shell asks for that form, derives each
+name from its path, and keeps the list it already has when the text is
+unchanged. A file whose name is not valid UTF-8 is left out of `--paths`: it
+cannot be written as JSON, and `index` lists it under a mangled name that is
+no file.
+
+Validate with `bash tests/wallpaper-fx.test.sh`, `python3 tests/wallfx.test.py`,
+and `bash tests/hypr-wallpaper-picker.test.sh`. Run `bash tests/wallpaper-state.test.sh`
+with Quickshell to check search cleanup. Run `bash tests/wallpaper-local-state.test.sh`
+with `qml` from `qt6-declarative` to check local gallery refreshes.
 
 ## Network speed test
 
@@ -660,11 +687,15 @@ recorded in `~/.local/state/dots/last-deployed`.
 ### Automated checks
 
 [Dotfiles CI](.github/workflows/ci.yml) runs on pull requests, pushes to `main`,
-and manual dispatch. The workflow contains the CI commands; no extra test
-helper scripts are needed. In an Arch Linux container it checks source syntax,
+and manual dispatch. In an Arch Linux container it checks source syntax,
 whitespace, changed shell scripts with ShellCheck, and the existing fixture
-tests. Checks requiring a desktop backend or Wayland session are reported as
-skipped; missing required test tools fail CI. Docker Compose fixture checks run
+tests. The fixture tests run through `tests/run-all` with `RUN_ALL_STRICT=1`;
+run `bash tests/run-all` to get the same suite locally. It runs two tests at
+once (set `RUN_ALL_JOBS=1` for serial), starts the slowest first, and gives each
+test its own temporary and runtime directories. Checks that cannot run headless
+(Quickshell UI, Wayland, Docker) or need the AUR-only Hyprvoice daemon or the
+460 MB speech model are reported as skipped; any other skip, and any missing
+required test tool, fails strict runs. Docker Compose fixture checks run
 on the Ubuntu runner, which already provides Docker.
 
 Deployment checks run `dots deploy --all --dry-run` and GNU Stow's simulation
@@ -1099,7 +1130,14 @@ focused monitor.
 | `Super+Alt+,` | invoke/focus newest card |
 | `Super+Shift+Alt+,` | replay the newest 10 history entries |
 
-The bindings call `notificationctl`; they contain no notification logic.
+The four keys that act on cards (`Super+,`, `Super+Shift+,`, `Super+Alt+,` and
+`Super+Shift+Alt+,`) are Hyprland global shortcuts (`quickshell:notification-*`,
+declared in `NotificationShortcuts.qml`). Hyprland hands the press to the
+running shell, which calls the same service function the IPC handler calls, so
+no helper process starts on the key. With no shell running the keys do nothing,
+as `notificationctl` did. `Super+D` still goes through `desktop-mode`. The
+commands below stay for scripts, `lmenu` and fixtures, and reach the same
+functions over IPC.
 
 ```bash
 notificationctl dismiss-one
@@ -1192,6 +1230,7 @@ notify-send -u low "Low urgency" "At least five seconds"
 notify-send -u critical "Critical" "Dismiss explicitly"
 
 # Headless QML and unit checks from the repository root
+bash tests/notification-shortcuts.test.sh
 QT_QPA_PLATFORM=offscreen quickshell -p quickshell/.config/quickshell/NotificationSmoke.qml
 python3 -m unittest discover -s quickshell/.config/quickshell/notifications/tests -p 'test_*.py'
 node quickshell/.config/quickshell/notifications/tests/notification_logic.test.js
