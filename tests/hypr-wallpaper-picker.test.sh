@@ -714,7 +714,9 @@ for argument in "$@"; do
     previous="$argument"
 done
 if [[ "$*" == *api/v1/search* && -z "${CANCEL_TEST_HANG_API:-}" ]]; then
-    cp "$CANCEL_TEST_API" "$output"
+    exec cp "$CANCEL_TEST_API" "$output"
+elif [[ ${CANCEL_PHASE:-} == output ]]; then
+    printf image > "$output"
 else
     printf '%s\n' "$$" >> "$CANCEL_TEST_PIDS"
     exec sleep 30
@@ -759,6 +761,42 @@ cancel_search 6
 CANCEL_TEST_HANG_API=1 cancel_search 1
 
 
+# Interrupt the picker at the very next command after a launch, or as it
+# assembles the final page. Do not depend on sleep timing to hit these gaps.
+cat > "$test_root/interrupt.sh" <<'SCRIPT'
+source "$1"
+phase=$2
+set -T
+interrupt() {
+    [[ $BASHPID == "$$" ]] || return 0
+    case "$phase:$BASH_COMMAND" in
+        api:wait\ *|worker:active=\$\(\(*)
+            echo "$!" > "$CANCEL_TEST_PIDS" ;;
+        output:jq\ --arg\ query*) ;;
+        *) return 0 ;;
+    esac
+    kill -TERM "$$"
+}
+trap interrupt DEBUG
+search_wallpapers lake 2
+SCRIPT
+for phase in api worker output; do
+    status=0
+    : > "$test_root/gap-pid"
+    CANCEL_PHASE="$phase" \
+        CANCEL_TEST_API="$test_root/fanout.json" CANCEL_TEST_PIDS="$test_root/gap-pid" \
+        HYPR_WALLPAPER_DIR="$wallpaper_dir" HYPR_WALLPAPER_RUNTIME_DIR="$test_root/gap-runtime" \
+        PATH="$test_root/cancel-bin:$PATH" bash "$test_root/interrupt.sh" "$picker" "$phase" \
+        > "$test_root/gap-out" || status=$?
+    assert_eq 143 "$status"
+    [[ ! -s "$test_root/gap-out" ]] || fail "cancel during $phase returned results"
+    [[ $phase == output || -s "$test_root/gap-pid" ]] || fail "missing child pid during $phase"
+    while read -r pid; do
+        ! kill -0 "$pid" 2>/dev/null || fail "cancel during $phase left child $pid"
+    done < "$test_root/gap-pid"
+    [[ -z "$(find "$test_root/gap-runtime" -name 'search.*')" ]] || fail "cancel during $phase left scratch files"
+done
+
 # Cancelling signals only workers that are still running, never ones already
 # reaped (whose pids could by now belong to something else).
 cat > "$test_root/reap.sh" <<'SCRIPT'
@@ -791,7 +829,9 @@ curl() {
     esac
     printf 200
 }
-download_previews "$2" "$3" ids
+work=$3
+trap 'cancel_wallhaven "$work"' TERM INT HUP
+download_previews "$2" "$work" ids
 SCRIPT
 # Two cases: TERM while waiting for a free slot (six previews, two at a time),
 # and TERM while the final three drain.

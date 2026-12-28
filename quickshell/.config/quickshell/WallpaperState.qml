@@ -92,6 +92,8 @@ Singleton {
     }
     if (screenName === "")
       return
+    if (root.panelVisible && root.mode !== "local")
+      root.cleanup()
     root.panelScreen = screenName
     root.mode = "local"
     root.query = ""

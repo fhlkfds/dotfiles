@@ -32,7 +32,7 @@ fi
 # never reached the test). 42 means every one of the expected checks ran and
 # passed; 43 a check failed or fewer ran; 45 the driver threw. console.log keeps
 # the readable per-check lines for diagnosis.
-expected_checks=47
+expected_checks=49
 
 test_root=$(mktemp -d -t wallpaper-state-test.XXXXXX)
 trap 'rm -rf -- "$test_root"' EXIT
@@ -66,6 +66,7 @@ QtObject {
   onRunningChanged: {
     if (!running) return
     H.Fake.calls.push(command.slice(1).join(" "))
+    if (command[1] === "search") { H.Fake.search = this; return }
     const isIndex = command[1] === "index"
     if (isIndex) {
       stdout.text = H.Fake.next()
@@ -84,6 +85,7 @@ QtObject {
   property string err: ""
   property int code: 0
   property var calls: []
+  property var search: null
   function next() { return text }
 }
 QML
@@ -243,6 +245,11 @@ QtObject {
     check("filter works on non-ASCII names", locals().length === 1 && locals()[0].name === "雪 景色.png")
     WS.setQuery("")
     WS.selectLast(); check("selectLast lands on the search entry", WS.selected.kind === "search")
+    WS.enterSearch(); WS.setQuery("lake"); WS.search(1)
+    WS.togglePanel("DP-2")
+    check("moving the panel stops the old search", F.search && !F.search.running && WS.panelScreen === "DP-2")
+    F.search.exited(143)
+    check("late search exit leaves the new panel alone", WS.mode === "local" && WS.lastError === "" && !WS.loading)
   }
   Component.onCompleted: {
     try { run() } catch (e) { console.log("FAIL driver threw: " + e); Qt.exit(45); return }

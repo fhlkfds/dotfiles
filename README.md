@@ -403,6 +403,10 @@ contagion, for when the model outlines a building or a bridge. Maps are cached
 in `~/.cache/wallfx`. `quickshell ipc call wallfx stats` reports the frame
 rate of the last transition.
 
+Wallhaven searches fetch up to six previews at once. After a rate limit
+response, the picker waits for the retry and fetches remaining previews one
+at a time. Closing the panel or moving it to another monitor cancels the search.
+
 The picker lists local wallpapers (JPG and PNG, symlinks followed, sorted
 ignoring case) two ways. `hypr-wallpaper-picker index` prints one JSON object
 per file, as before. `index --paths` prints the same files in the same order

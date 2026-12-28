@@ -109,29 +109,30 @@ fetch_preview() {
     return 0
 }
 
-# Reaps one finished preview worker and drops it from the caller's live array,
-# which is all the TERM trap signals. Fails when there is no child to reap.
-reap_worker() {
-    local finished="" i
-    wait -n -p finished 2>/dev/null
-    [[ -n "$finished" ]] || return 1
-    for i in "${!live[@]}"; do
-        [[ "${live[i]}" != "$finished" ]] || unset "live[$i]"
-    done
-    live=("${live[@]}")
+# The CLI owns only this search's jobs. Bash already knows about a worker
+# even if TERM arrives before the command after its launch.
+cancel_wallhaven() {
+    local running
+    running="$(jobs -p)"
+    local -a children=()
+    if [[ -n "$running" ]]; then
+        mapfile -t children <<< "$running"
+        stop_children "${children[@]}"
+    fi
+    [[ -z "$1" ]] || rm -rf -- "$1"
+    exit 143
 }
 
 # Downloads the previews listed in a validated response, at most
 # HYPR_WALLPAPER_PREVIEW_JOBS at a time (default and ceiling 6) and one transfer
 # per unique id. After a 429 the downloads not yet started run one at a time,
 # and after a halt none start. Fills the array named by $3 with the ids that
-# arrived, in API order. Every worker is reaped before this returns. A TERM, HUP
-# or INT stops the live workers and removes the preview directory and any extra
-# paths given after $3, then exits, leaving every other file alone.
+# arrived, in API order. Every worker is reaped before this returns.
 download_previews() {
     local response="$1" dir="$2" jobs="${HYPR_WALLPAPER_PREVIEW_JOBS:-6}"
     local -n arrived="$3"
-    local -a scratch=("$dir" "${@:4}") order=() live=()
+    local -a order=()
+    local active=0
     local -A seen=()
     local rows id thumbnail
     [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || jobs=6
@@ -142,21 +143,24 @@ download_previews() {
     # that wait -n could report instead of a worker.
     rows="$(jq -r '.data[] | [.id, .thumbs.large] | @tsv' "$response")" || return 1
 
-    trap 'stop_children "${live[@]}"; rm -rf -- "${scratch[@]}"; exit 143' TERM INT HUP
     while IFS=$'\t' read -r id thumbnail; do
         [[ -n "$id" && -z "${seen[$id]:-}" ]] || continue
         seen[$id]=1
         order+=("$id")
         [[ ! -e "$dir/.throttled" ]] || jobs=1
-        while ((${#live[@]} >= jobs)) && reap_worker; do
+        while ((active >= jobs)); do
+            wait -n || true
+            active=$((active - 1))
             [[ ! -e "$dir/.throttled" ]] || jobs=1
         done
         [[ ! -e "$dir/.halted" ]] || break
         fetch_preview "$id" "$thumbnail" "$dir" &
-        live+=("$!")
+        active=$((active + 1))
     done <<< "$rows"
-    while ((${#live[@]})) && reap_worker; do :; done
-    trap - TERM INT HUP
+    while ((active > 0)); do
+        wait -n || true
+        active=$((active - 1))
+    done
 
     rm -f -- "$dir/.throttled" "$dir/.halted"
     for id in "${order[@]}"; do
@@ -219,9 +223,9 @@ sys.stdout.buffer.write(
 }
 
 search_wallhaven() {
-    # Optional paths after $2 are removed too if the search is cancelled.
+    local scratch="${3:-$runtime_dir}"
     local query="$1" page="$2" response_tmp preview_tmp output_tmp ids_json status
-    local -a downloaded=() scratch=()
+    local -a downloaded=()
 
     [[ -n "${query//[[:space:]]/}" && "$page" =~ ^[1-9][0-9]*$ ]] || {
         printf 'Invalid Wallhaven query or page\n' >&2
@@ -233,12 +237,12 @@ search_wallhaven() {
     fi
 
     mkdir -p "$runtime_dir"
-    response_tmp="$(mktemp "$runtime_dir/response.XXXXXX")" || return 1
-    preview_tmp="$(mktemp -d "$runtime_dir/previews.XXXXXX")" || {
+    response_tmp="$(mktemp "$scratch/response.XXXXXX")" || return 1
+    preview_tmp="$(mktemp -d "$scratch/previews.XXXXXX")" || {
         rm -f -- "$response_tmp"
         return 1
     }
-    output_tmp="$(mktemp "$runtime_dir/output.XXXXXX")" || {
+    output_tmp="$(mktemp "$scratch/output.XXXXXX")" || {
         rm -rf -- "$preview_tmp"
         rm -f -- "$response_tmp"
         return 1
@@ -246,8 +250,6 @@ search_wallhaven() {
 
     notify "Searching Wallhaven for: $query (page $page)"
     # In the background, so TERM interrupts the wait and stops the request.
-    scratch=("$preview_tmp" "$response_tmp" "$output_tmp" "${@:3}")
-    trap 'stop_children "$!"; rm -rf -- "${scratch[@]}"; exit 143' TERM INT HUP
     status=0
     curl -fsSLG --proto '=https' --proto-redir '=https' \
         --connect-timeout 5 --max-time 30 "https://wallhaven.cc/api/v1/search" \
@@ -260,7 +262,6 @@ search_wallhaven() {
         --data-urlencode "atleast=1920x1080" \
         -o "$response_tmp" &
     wait "$!" || status=$?
-    trap - TERM INT HUP
     if ((status != 0)); then
         rm -rf -- "$preview_tmp"
         rm -f -- "$response_tmp" "$output_tmp"
@@ -286,7 +287,7 @@ search_wallhaven() {
         return 1
     fi
 
-    download_previews "$response_tmp" "$preview_tmp" downloaded "$response_tmp" "$output_tmp" "${@:3}"
+    download_previews "$response_tmp" "$preview_tmp" downloaded
 
     if ((${#downloaded[@]} == 0)); then
         rm -rf -- "$preview_tmp"
@@ -327,7 +328,7 @@ search_wallhaven() {
 }
 
 search_wallpapers() {
-    local query="$1" page="$2" local_json wallhaven_out status
+    local query="$1" page="$2" local_json work="" status
 
     # Only page 1 merges local matches, so later pages skip the folder scan (and
     # its empty-folder notice). A malformed page fails in search_wallhaven.
@@ -339,11 +340,11 @@ search_wallpapers() {
     # Not a command substitution: a signal must reach this shell, not a subshell,
     # so cancelling the search can stop the preview workers.
     mkdir -p "$runtime_dir"
-    wallhaven_out="$(mktemp "$runtime_dir/search.XXXXXX")" || return 1
-    search_wallhaven "$query" "$page" "$wallhaven_out" > "$wallhaven_out"
-    status=$?
-    if ((status != 0)); then
-        rm -f -- "$wallhaven_out"
+    trap 'cancel_wallhaven "$work"' TERM INT HUP
+    work="$(mktemp -d "$runtime_dir/search.XXXXXX")" || { trap - TERM INT HUP; return 1; }
+    if ! search_wallhaven "$query" "$page" "$work" > "$work/results"; then
+        rm -rf -- "$work"
+        trap - TERM INT HUP
         return 1
     fi
 
@@ -351,7 +352,7 @@ search_wallpapers() {
     # (a few thousand local files overrun it): the local index arrives on stdin
     # and the Wallhaven page is read from its file.
     jq --arg query "$query" --argjson page "$page" \
-        --slurpfile wallhaven "$wallhaven_out" '
+        --slurpfile wallhaven "$work/results" '
       . as $local |
       ($query | ascii_downcase) as $needle |
       $wallhaven[0] |
@@ -364,7 +365,8 @@ search_wallpapers() {
         end) + .items
       )' <<< "$local_json"
     status=$?
-    rm -f -- "$wallhaven_out"
+    rm -rf -- "$work"
+    trap - TERM INT HUP
     return "$status"
 }
 
