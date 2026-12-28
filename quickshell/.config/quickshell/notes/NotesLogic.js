@@ -36,18 +36,34 @@ function variantPath(path, tag, date) {
   return path.replace(/\.md$/, "") + "-" + tag + "-" + clockStamp(date) + ".md"
 }
 
-function filledLines(text) {
-  return text.split("\n").map(function (line) { return line.trim() })
-    .filter(function (line) { return line !== "" })
+// Calls take(line) with each line that has text, trimmed, until it returns true.
+// A row only needs the start of a note, so this stops early instead of
+// splitting all 100000 characters.
+function eachFilledLine(text, take) {
+  for (var start = 0; start <= text.length;) {
+    var end = text.indexOf("\n", start)
+    if (end === -1) end = text.length
+    var line = text.slice(start, end).trim()
+    start = end + 1
+    if (line !== "" && take(line)) return
+  }
 }
 
 function title(text) {
-  var lines = filledLines(text)
-  return lines.length === 0 ? "Empty note" : lines[0].replace(/^#+\s+/, "").slice(0, 200)
+  var first = ""
+  eachFilledLine(text, function (line) { first = line; return true })
+  return first === "" ? "Empty note" : first.replace(/^#+\s+/, "").slice(0, 200)
 }
 
 function preview(text) {
-  return filledLines(text).slice(1).join(" ").slice(0, 200)
+  var rest = [], size = 0, skipped = false
+  eachFilledLine(text, function (line) {
+    if (!skipped) { skipped = true; return false }
+    rest.push(line)
+    size += line.length + 1
+    return size > 200
+  })
+  return rest.join(" ").slice(0, 200)
 }
 
 function age(mtime, now) {
