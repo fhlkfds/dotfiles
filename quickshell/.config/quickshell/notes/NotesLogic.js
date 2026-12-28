@@ -76,14 +76,64 @@ function age(mtime, now) {
   return then.getFullYear() === new Date(now).getFullYear() ? day : day + ", " + then.getFullYear()
 }
 
+// What the search in progress has lower-cased, so the next key does not do it
+// again. Lower-casing a note costs as much as scanning it, and the old code did
+// it for every note on every key. The copy for row `at` is good while that row
+// still holds the same text, which is checked on every use, so an edit, a file
+// another program rewrote, a note that moved or a list reordered in place can
+// never be answered from an old copy. A blank search keeps nothing, and a new
+// list takes over only the copies of notes that kept their path and text, so
+// removed and replaced notes are not retained.
+var lowered = null
+
+function lowerCopies(notes) {
+  if (lowered !== null && lowered.notes === notes) return lowered
+  var texts = new Array(notes.length)
+  var lows = new Array(notes.length)
+  if (lowered !== null) {
+    var earlier = new Map()
+    lowered.notes.forEach(function (note, at) {
+      if (lowered.lows[at] !== undefined && lowered.texts[at] === note.text) earlier.set(note.path, at)
+    })
+    notes.forEach(function (note, at) {
+      var was = earlier.get(note.path)
+      if (was !== undefined && lowered.texts[was] === note.text) {
+        texts[at] = note.text
+        lows[at] = lowered.lows[was]
+      }
+    })
+  }
+  lowered = { notes: notes, texts: texts, lows: lows }
+  return lowered
+}
+
 // Every word has to appear somewhere in the note, in any order.
 function matching(notes, query) {
   var words = query.toLowerCase().split(/\s+/).filter(function (word) { return word !== "" })
-  if (words.length === 0) return notes
-  return notes.filter(function (note) {
-    var text = note.text.toLowerCase()
-    return words.every(function (word) { return text.indexOf(word) !== -1 })
-  })
+  if (words.length === 0) {
+    lowered = null
+    return notes
+  }
+  var copies = lowerCopies(notes)
+  var found = []
+  for (var at = 0; at < notes.length; at++) {
+    var note = notes[at]
+    var text = copies.lows[at]
+    if (text === undefined || copies.texts[at] !== note.text) {
+      text = note.text.toLowerCase()
+      copies.texts[at] = note.text
+      copies.lows[at] = text
+    }
+    var hit = true
+    for (var w = 0; w < words.length; w++) {
+      if (text.indexOf(words[w]) === -1) {
+        hit = false
+        break
+      }
+    }
+    if (hit) found.push(note)
+  }
+  return found
 }
 
 function without(notes, path) {
