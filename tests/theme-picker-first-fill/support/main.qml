@@ -123,7 +123,15 @@ Window {
       win.begin("open", s)
       if (s.ctl === "wall") { if (tgt) WallpaperState.activeSlug = tgt.slug }
       else FakeBackend.themeIndex = {themes: rows, active: tgt ? tgt.slug : "", errors: []}
-      c.togglePanel(s.screen || "S0")
+      if (s.ctl === "wall" && rows.some(r => r.wallpaper === "")) {
+        // The path index rejects empty paths. Give the carousel its blank cards directly.
+        c.panelScreen = s.screen || "S0"
+        c.panelVisible = true
+        c.localItems = rows.map(r => c.entry("local", r.slug, r.name, r.wallpaper, {path: r.path}))
+        c.reselect(c.activeSlug)
+      } else {
+        c.togglePanel(s.screen || "S0")
+      }
       win.done(s, tgt ? tgt.wallpaper : "")
       win.next(); return
     }

@@ -45,6 +45,11 @@ def build(out):
     for name in ("ThemeSlice.qml", "ThemeState.qml", "WallpaperState.qml"):
         shutil.copy(SRC / name, out / name)
 
+    logic = SRC / "wallpaper/WallpaperLogic.js"
+    if logic.exists():  # Older THEME_PICKER_SRC checkouts used the object index.
+        (out / "wallpaper").mkdir(exist_ok=True)
+        shutil.copy(logic, out / "wallpaper")
+
     t = (SRC / "Theme.qml").read_text()
 
     def prop(name, typ="real"):
