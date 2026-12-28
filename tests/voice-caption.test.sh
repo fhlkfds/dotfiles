@@ -24,9 +24,14 @@ if command -v quickshell >/dev/null 2>&1; then
   trap 'rm -rf -- "$test_root"' EXIT
   mkdir -p "$test_root/state"
   smoke_log="$test_root/smoke.log"
+  status=0
   HOME="$test_root" XDG_STATE_HOME="$test_root/state" XDG_RUNTIME_DIR="$test_root" \
     QT_QPA_PLATFORM=offscreen \
-    timeout 30 quickshell -p "$shell_dir/VoiceCaptionSmoke.qml" >"$smoke_log" 2>&1 || true
+    timeout 30 quickshell -p "$shell_dir/VoiceCaptionSmoke.qml" >"$smoke_log" 2>&1 || status=$?
+  if ((status != 0)); then
+    sed -n '1,120p' "$smoke_log" >&2
+    fail "VoiceCaptionSmoke.qml exited $status, not 0 (124 means the 30 s timeout hit)"
+  fi
   grep -Fq 'voice caption smoke done: 0 failures' "$smoke_log" \
     || { sed -n '1,120p' "$smoke_log" >&2; fail 'VoiceCaptionSmoke.qml did not finish cleanly'; }
   if grep -q 'FAIL ' "$smoke_log"; then

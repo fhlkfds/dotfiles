@@ -34,15 +34,20 @@ Singleton {
 
   // --- players ---------------------------------------------------------------
 
-  readonly property var players: Mpris.players ? Mpris.players.values : []
+  // Tests inject fake players here; null means the real MPRIS list.
+  property var playersOverride: null
+  readonly property var players: playersOverride !== null
+    ? playersOverride
+    : (Mpris.players ? Mpris.players.values : [])
 
   // Session-only: a pin that survived a restart would usually point at a player
   // that no longer exists.
   property string pinnedDbusName: ""
 
   // dbusName -> counter stamped when the player *started* playing (cleared when
-  // it stops) and when it was last seen playing (never cleared). Ordering uses a
-  // monotonic counter rather than a wall clock.
+  // it stops) and when it was last seen playing (kept while paused, dropped when
+  // the player departs). Ordering uses a monotonic counter rather than a wall
+  // clock.
   property var startStamps: ({})
   property var lastStamps: ({})
   property int stampSeq: 0
@@ -78,63 +83,45 @@ Singleton {
     return best
   }
 
-  // Reading playbackState is a cached QML property, not a D-Bus round trip, so
-  // this poll is essentially free. It runs unconditionally because a player
-  // starting playback is exactly the event we must notice, and the fast position
-  // timer below is stopped at that moment.
-  Timer {
-    interval: 1000
-    running: true
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.refreshStamps()
-  }
+  // One string of every player's name and state. The binding re-evaluates only
+  // when a player joins, leaves or changes playback state (active or not), so
+  // stamping needs no timer and idle players cost nothing.
+  readonly property string playerSignature: players
+    .map(p => p.dbusName + ":" + p.playbackState).join("|")
+
+  onPlayerSignatureChanged: root.refreshStamps()
+  Component.onCompleted: root.refreshStamps()
 
   function refreshStamps() {
     const list = root.players
-    // Fresh objects, not in-place mutation: assigning the same reference back
-    // would not emit a change notification, so `active` would never re-evaluate.
+    // Fresh objects holding only live players, not in-place mutation: assigning
+    // the same reference back would not emit a change notification, and
+    // departed players must not accumulate.
     const starts = {}
     const lasts = {}
-    for (var k in root.startStamps)
-      starts[k] = root.startStamps[k]
-    for (var k2 in root.lastStamps)
-      lasts[k2] = root.lastStamps[k2]
-    var changed = false
+    var pinPresent = false
 
     for (var i = 0; i < list.length; i++) {
       const p = list[i]
       const name = p.dbusName
+      if (name === root.pinnedDbusName)
+        pinPresent = true
       if (p.playbackState === MprisPlaybackState.Playing) {
-        if (!starts[name]) {
+        if (!root.startStamps[name])
           root.stampSeq++
-          starts[name] = root.stampSeq
-          changed = true
-        }
-        if (lasts[name] !== starts[name]) {
-          lasts[name] = starts[name]
-          changed = true
-        }
-      } else if (starts[name]) {
-        starts[name] = 0
-        changed = true
+        starts[name] = root.startStamps[name] || root.stampSeq
+        lasts[name] = starts[name]
+      } else if (root.lastStamps[name]) {
+        lasts[name] = root.lastStamps[name]
       }
     }
 
-    if (changed) {
-      root.startStamps = starts
-      root.lastStamps = lasts
-    }
+    root.startStamps = starts
+    root.lastStamps = lasts
 
     // Drop a pin whose player has gone away.
-    if (root.pinnedDbusName !== "") {
-      var stillThere = false
-      for (var j = 0; j < list.length; j++)
-        if (list[j].dbusName === root.pinnedDbusName)
-          stillThere = true
-      if (!stillThere)
-        root.pinnedDbusName = ""
-    }
+    if (!pinPresent)
+      root.pinnedDbusName = ""
   }
 
   function pinPlayer(dbusName) {
@@ -190,11 +177,19 @@ Singleton {
     ignoreUnknownSignals: true
     function onPositionChanged() { if (!root.dragging) root.resyncPosition() }
     function onPlaybackStateChanged() { root.resyncPosition() }
-    function onTrackChanged() { root.resyncPosition() }
+    function onTrackChanged() { root.cancelSeek(); root.resyncPosition() }
     function onLengthChanged() { root.resyncPosition() }
   }
 
-  onActiveChanged: root.resyncPosition()
+  // `active` re-evaluates on every stamp refresh; act only on a real switch.
+  property var currentPlayer: null
+  onActiveChanged: {
+    if (root.active === root.currentPlayer)
+      return
+    root.currentPlayer = root.active
+    root.cancelSeek()
+    root.resyncPosition()
+  }
 
   // The media panel is the only thing that shows the timeline. Nothing else
   // reads the extrapolated position.
@@ -244,6 +239,8 @@ Singleton {
   readonly property bool canSeek: active !== null && active.canSeek
                                && active.lengthSupported && length > 0
 
+  // Seconds into the active track; -1 when none is queued. A player or track
+  // change cancels it, so it never lands on another track.
   property real pendingSeek: -1
 
   // Updates the local position immediately so the handle tracks the cursor,
@@ -255,8 +252,13 @@ Singleton {
     root.positionBase = frac * root.length
     root.positionBaseMs = Date.now()
     root.effectivePosition = root.positionBase
-    root.pendingSeek = frac
+    root.pendingSeek = root.positionBase
     seekTimer.restart()
+  }
+
+  function cancelSeek() {
+    seekTimer.stop()
+    root.pendingSeek = -1
   }
 
   Timer {
@@ -264,10 +266,8 @@ Singleton {
     interval: 80
     repeat: false
     onTriggered: {
-      const p = root.active
-      if (!p || root.pendingSeek < 0)
-        return
-      p.position = root.pendingSeek * root.length
+      if (root.active && root.pendingSeek >= 0)
+        root.active.position = root.pendingSeek
       root.pendingSeek = -1
     }
   }

@@ -5,7 +5,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: bluetooth-control COMMAND [ARGUMENT]
+Usage: bluetooth-control [--dry-run] COMMAND [ARGUMENT ...]
 
 Commands:
   status                 print adapter and known-device state as JSON
@@ -16,19 +16,30 @@ Commands:
   pair MAC               pair, trust, and connect a discovered device
   trust MAC              mark a device as trusted
   untrust MAC            remove trust from a device
+  rename MAC NAME [ADAPTER]  set a local name, or pass "" to restore it
   forget MAC             disconnect and remove a device entirely
+  --dry-run              preview an action without contacting Bluetooth
 EOF
 }
 
+bluetoothctl_command="${BLUETOOTH_CONTROL_BLUETOOTHCTL:-bluetoothctl}"
+dry_run=false
+
 require_bluetoothctl() {
-  command -v bluetoothctl >/dev/null 2>&1 || {
+  command -v "$bluetoothctl_command" >/dev/null 2>&1 || {
     printf 'bluetooth-control: bluetoothctl is not installed\n' >&2
     exit 127
   }
 }
 
 bt() {
-  LC_ALL=C NO_COLOR=1 bluetoothctl "$@"
+  if "$dry_run"; then
+    printf '%q ' "$bluetoothctl_command" "$@"
+    printf '\n'
+    return
+  fi
+  require_bluetoothctl
+  LC_ALL=C NO_COLOR=1 "$bluetoothctl_command" "$@"
 }
 
 valid_mac() {
@@ -148,6 +159,46 @@ flag_line() {
 
 readonly powered_re='^[[:space:]]*Powered:[[:space:]]+yes'
 readonly discovering_re='^[[:space:]]*Discovering:[[:space:]]+yes'
+
+# BlueZ stores Alias on a device object under its adapter. Resolve only on
+# rename, and refuse an ambiguous match instead of guessing hci0.
+rename_device() {
+  local address="${1^^}" name="$2" bus="${BLUETOOTH_CONTROL_BUSCTL:-busctl}"
+  local controller adapter target expected="${3:-}"
+  if [[ "$name" =~ [[:cntrl:]] || ( -n "$name" && ! "$name" =~ [^[:space:]] ) ]]; then
+    printf 'Invalid Bluetooth name. Use one line of visible text.\n' >&2
+    exit 2
+  fi
+  if "$dry_run"; then
+    printf 'rename %s %q\n' "$address" "$name"
+    return
+  fi
+  controller=$(bt show)
+  adapter=$(awk '/^Controller / { print $2; exit }' <<< "$controller")
+  if ! valid_mac "$adapter"; then
+    printf 'No active Bluetooth adapter.\n' >&2
+    exit 1
+  fi
+  if [[ -n "$expected" && "${adapter^^}" != "${expected^^}" ]]; then
+    printf 'Bluetooth adapter changed. Reopen device settings.\n' >&2
+    exit 1
+  fi
+  # The same peripheral can be paired with two controllers. Match the
+  # adapter that bluetoothctl lists, then its device, in one BlueZ snapshot.
+  if ! target=$("$bus" --system --timeout=5 --json=short call org.bluez / \
+      org.freedesktop.DBus.ObjectManager GetManagedObjects |
+    jq -er --arg adapter "${adapter^^}" --arg device "$address" '
+      .data[0] as $objects
+      | [$objects | to_entries[] | select(.value["org.bluez.Device1"] as $d
+          | $d.Address.data == $device and
+            $objects[$d.Adapter.data]["org.bluez.Adapter1"].Address.data == $adapter)
+          | .key]
+      | select(length == 1) | .[0]'); then
+    printf 'Device unavailable on the active Bluetooth adapter.\n' >&2
+    exit 1
+  fi
+  "$bus" --system --timeout=5 -- set-property org.bluez "$target" org.bluez.Device1 Alias s "$name"
+}
 
 # --- device-class cache -------------------------------------------------------
 #
@@ -294,9 +345,9 @@ status_json() {
     exit 127
   }
 
-  local controller error line powered=false scanning=false
+  local controller error line adapter powered=false scanning=false
   local -a controller_lines
-  if ! controller=$(LC_ALL=C NO_COLOR=1 bluetoothctl show 2>&1); then
+  if ! controller=$(bt show 2>&1); then
     error=""
     mapfile -t controller_lines <<< "$controller"
     for line in "${controller_lines[@]}"; do
@@ -309,11 +360,12 @@ status_json() {
     return 0
   fi
   if [[ "$controller" == *"No default controller available"* ||
-        "$controller" != *"Controller "* ]]; then
+        ! "$controller" =~ (^|$'\n')Controller[[:space:]]+([[:xdigit:]:]{17}) ]]; then
     jq -cn '{available:false,powered:false,scanning:false,devices:[],error:"No Bluetooth controller available"}'
     return 0
   fi
 
+  adapter=${BASH_REMATCH[2]^^}
   # Each flag is matched within one line, as the grep it replaces did: a bare
   # `Powered:` followed by `yes` on the next line is not powered.
   mapfile -t controller_lines <<< "$controller"
@@ -324,14 +376,14 @@ status_json() {
 
   local listing devices_raw
   declare -A paired_set=() connected_set=() trusted_set=()
-  listing=$(LC_ALL=C NO_COLOR=1 bluetoothctl devices 2>/dev/null)
+  listing=$(bt devices 2>/dev/null)
   device_lines devices_raw "$listing"
-  listing=$(LC_ALL=C NO_COLOR=1 bluetoothctl devices Paired 2>/dev/null ||
-    LC_ALL=C NO_COLOR=1 bluetoothctl paired-devices 2>/dev/null)
+  listing=$(bt devices Paired 2>/dev/null ||
+    bt paired-devices 2>/dev/null)
   index_devices paired_set "$listing"
-  listing=$(LC_ALL=C NO_COLOR=1 bluetoothctl devices Connected 2>/dev/null)
+  listing=$(bt devices Connected 2>/dev/null)
   index_devices connected_set "$listing"
-  listing=$(LC_ALL=C NO_COLOR=1 bluetoothctl devices Trusted 2>/dev/null)
+  listing=$(bt devices Trusted 2>/dev/null)
   index_devices trusted_set "$listing"
 
   load_icon_cache
@@ -360,7 +412,7 @@ status_json() {
     # Connected devices need a live read for battery and trust; unknown devices
     # need exactly one read, ever, to learn their class.
     if [[ "$connected" == 1 || -z "$icon" ]]; then
-      info=$(LC_ALL=C NO_COLOR=1 bluetoothctl info "$address" 2>/dev/null) || info=""
+      info=$(bt info "$address" 2>/dev/null) || info=""
     fi
 
     battery=""
@@ -411,9 +463,10 @@ status_json() {
 
   jq -Rs \
     --arg airpods_address "$airpods_address" --argjson librepods "$librepods" \
-    --argjson powered "$powered" --argjson scanning "$scanning" '
+    --arg adapter "$adapter" --argjson powered "$powered" --argjson scanning "$scanning" '
     {
       available: true,
+      adapter: $adapter,
       powered: $powered,
       scanning: $scanning,
       error: "",
@@ -441,13 +494,18 @@ status_json() {
     }' <<< "$rows"
 }
 
-require_bluetoothctl
+if [[ "${1:-}" == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
 command_name="${1:-status}"
 shift || true
 
 case "$command_name" in
   status)
     [[ $# -eq 0 ]] || { usage >&2; exit 2; }
+    if "$dry_run"; then printf 'status\n'; exit 0; fi
+    require_bluetoothctl
     status_json
     ;;
   power)
@@ -476,13 +534,23 @@ case "$command_name" in
     require_mac "$1"
     bt "$command_name" "${1^^}"
     ;;
+  rename)
+    [[ $# -eq 2 || $# -eq 3 ]] || { usage >&2; exit 2; }
+    require_mac "$1"
+    if [[ $# == 3 ]]; then require_mac "$3"; fi
+    rename_device "$@"
+    ;;
   forget)
     [[ $# -eq 1 ]] || { usage >&2; exit 2; }
     require_mac "$1"
     address="${1^^}"
     # Disconnect first so BlueZ tears the link down cleanly; a still-connected
     # device can otherwise reappear immediately after removal.
-    bt disconnect "$address" >/dev/null 2>&1 || true
+    if "$dry_run"; then
+      bt disconnect "$address"
+    else
+      bt disconnect "$address" >/dev/null 2>&1 || true
+    fi
     bt remove "$address"
     ;;
   pair)

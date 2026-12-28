@@ -22,12 +22,9 @@ half-installed app behind.
 
 from __future__ import annotations
 
-import configparser
-import json
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,6 +38,18 @@ GREEN = lambda s: _c("32", s)    # noqa: E731
 YELLOW = lambda s: _c("33", s)   # noqa: E731
 RED = lambda s: _c("31", s)      # noqa: E731
 DIM = lambda s: _c("2", s)       # noqa: E731
+
+
+def emit_json(payload) -> None:
+    """One JSON document and a newline on stdout.
+
+    json is imported here, not at the top: the menu-click `launch` path never
+    prints JSON, and importing the module costs it startup time for nothing.
+    """
+    import json
+
+    json.dump(payload, sys.stdout)
+    sys.stdout.write("\n")
 
 
 # ── .desktop generation ──────────────────────────────────────────────────────
@@ -83,6 +92,12 @@ def desktop_entry(app: wl.WebApp) -> str:
     return "\n".join(lines)
 
 
+def _make_stage_dir() -> str:
+    import tempfile  # install and edit only; launch must not pay for it
+
+    return tempfile.mkdtemp(prefix="webapp-stage.", dir=wl.RUNTIME_DIR)
+
+
 def validate_desktop(path: Path) -> None:
     """Gate the install on desktop-file-validate when it is available."""
     if not shutil.which("desktop-file-validate"):
@@ -106,11 +121,10 @@ def refresh_desktop_database() -> None:
 def cmd_list(args: argparse.Namespace) -> int:
     apps, errors = wl.list_apps()
     if args.json:
-        json.dump({
+        emit_json({
             "apps": [a.to_dict() for a in apps],
             "errors": errors,
-        }, sys.stdout)
-        sys.stdout.write("\n")
+        })
         return 0
 
     if not apps and not errors:
@@ -128,8 +142,7 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 def cmd_get(args: argparse.Namespace) -> int:
     app = wl.load_app(args.id)
-    json.dump(app.to_dict(), sys.stdout)
-    sys.stdout.write("\n")
+    emit_json(app.to_dict())
     return 0
 
 
@@ -148,21 +161,19 @@ def cmd_discover_icon(args: argparse.Namespace) -> int:
     # reported either way -- a site with no usable icon still deserves a
     # pre-filled name, which is the case the Super+Space install lands in.
     if found is None:
-        json.dump({
+        emit_json({
             "ok": False,
             "reason": "no icon found",
             "suggested_name": wl.name_from_url(url),
-        }, sys.stdout)
-        sys.stdout.write("\n")
+        })
         return 0
     path, source = found
-    json.dump({
+    emit_json({
         "ok": True,
         "path": str(path),
         "source": source,
         "suggested_name": wl.name_from_url(url),
-    }, sys.stdout)
-    sys.stdout.write("\n")
+    })
     return 0
 
 
@@ -194,7 +205,7 @@ def cmd_install(args: argparse.Namespace) -> int:
             f"or remove the existing one first."
         )
 
-    stage = Path(tempfile.mkdtemp(prefix="webapp-stage.", dir=wl.RUNTIME_DIR))
+    stage = Path(_make_stage_dir())
     icon_source = "none"
     try:
         # ── icon: user-provided, then discovered, then generated ──────────────
@@ -255,8 +266,7 @@ def cmd_install(args: argparse.Namespace) -> int:
     refresh_desktop_database()
 
     if args.json:
-        json.dump({"ok": True, **app.to_dict()}, sys.stdout)
-        sys.stdout.write("\n")
+        emit_json({"ok": True, **app.to_dict()})
     else:
         print(f"{GREEN('installed')} {BOLD(app.name)} {DIM('(' + app.id + ')')}")
         print(DIM(f"  url      {app.url}"))
@@ -271,6 +281,8 @@ def assert_owned_launcher(app: wl.WebApp, verb: str) -> None:
     is not ours to rewrite or delete, however the metadata got edited."""
     desktop = wl.assert_managed(Path(app.desktop_file), wl.DESKTOP_DIR)
     if desktop.is_file():
+        import configparser  # only edit and remove get here; launch never does
+
         entry = configparser.ConfigParser(interpolation=None, delimiters=("=",))
         entry.optionxform = str
         try:
@@ -306,7 +318,7 @@ def cmd_edit(args: argparse.Namespace) -> int:
         changed.append("url")
 
     old_icon = app.icon
-    stage = Path(tempfile.mkdtemp(prefix="webapp-stage.", dir=wl.RUNTIME_DIR))
+    stage = Path(_make_stage_dir())
     try:
         # ── icon: explicit file, rediscovery, or a letter tile that follows the
         #    name. Otherwise the current icon is kept as it is. ─────────────────
@@ -373,8 +385,7 @@ def cmd_edit(args: argparse.Namespace) -> int:
     refresh_desktop_database()
 
     if args.json:
-        json.dump({"ok": True, "changed": changed, **app.to_dict()}, sys.stdout)
-        sys.stdout.write("\n")
+        emit_json({"ok": True, "changed": changed, **app.to_dict()})
     else:
         what = ", ".join(changed) if changed else "nothing changed"
         print(f"{GREEN('updated')} {BOLD(app.name)} {DIM('(' + what + ')')}")
@@ -411,8 +422,7 @@ def cmd_remove(args: argparse.Namespace) -> int:
     refresh_desktop_database()
 
     if args.json:
-        json.dump({"ok": True, "id": app.id, "removed": removed}, sys.stdout)
-        sys.stdout.write("\n")
+        emit_json({"ok": True, "id": app.id, "removed": removed})
     else:
         print(f"{GREEN('removed')} {BOLD(app.name)} {DIM('(' + ', '.join(removed) + ')')}")
     return 0
@@ -436,8 +446,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
     cmd = [browser, f"--app={url}"]
 
     if args.print_command:
-        json.dump({"command": cmd}, sys.stdout)
-        sys.stdout.write("\n")
+        emit_json({"command": cmd})
         return 0
 
     try:

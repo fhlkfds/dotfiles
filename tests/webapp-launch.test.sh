@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Fixture tests for `webapp launch` and the webapp-launch helper: a menu click
 # reaches the browser with the app's URL, and the launch path stays lean -- it
-# must not import argparse or the network stack, which together were most of
-# its startup time.
+# must not import argparse, the network stack or the modules only install and
+# edit use, which together were most of its startup time. The helper runs the
+# manager's current source on every launch and reads the app's metadata fresh.
 #
 # The browser is a stub that records its arguments, and everything lives under
 # a scratch XDG tree, so nothing here opens a window or touches the network.
@@ -63,18 +64,19 @@ try:
 except SystemExit as exc:
     if exc.code:
         raise
-heavy = ("argparse", "urllib.request", "http.client", "html.parser")
+heavy = ("argparse", "urllib.request", "http.client", "html.parser",
+         "configparser", "tempfile", "json", "dataclasses", "inspect")
 print(" ".join(m for m in heavy if m in sys.modules))
 PY
 ) || fail 'launching through the fast path failed'
 [[ -z $loaded ]] || fail "launch imported modules it does not need: $loaded"
-printf 'ok: launch skips argparse and the network stack\n'
+printf 'ok: launch skips argparse, the network stack and the manager-only modules\n'
 
 # ── everything else still takes the full parser ─────────────────────────────
 out=$(webapp launch --print-command tube)
 [[ $out == *'"--app=https://tube.example.com/watch"'* ]] ||
   fail "--print-command lost the URL: $out"
-webapp launch --help | grep -q -- '--print-command' ||
+webapp launch --help | grep -- '--print-command' >/dev/null ||
   fail 'launch --help no longer reaches argparse'
 printf 'ok: other launch forms still parse normally\n'
 
@@ -104,5 +106,94 @@ want = [(512, "/big.png"), (180, "/touch.png"), (32, "/favicon.ico"),
 assert got == want, got
 PY
 printf 'ok: icon links are still ranked\n'
+
+# ── the helper always runs the manager's current source ─────────────────────
+# A copy under the scratch config home also exercises the helper's first choice
+# of manager, which the checkout fallback above does not.
+mkdir -p "$test_root/config/hypr"
+cp -R "$repo_root/hypr/.config/hypr/webapp" "$test_root/config/hypr/webapp"
+rm -rf "$test_root/config/hypr/webapp/__pycache__"
+launch_and_wait() {
+  rm -f "$browser_log"
+  "$helper" "$1" || fail "webapp-launch $1 exited non-zero"
+  for _ in $(seq 50); do
+    [[ -f $browser_log ]] && break
+    sleep 0.1
+  done
+  [[ -f $browser_log ]] || fail "the browser was never started for $1"
+}
+launch_and_wait tube
+[[ $(<"$browser_log") == --app=https://tube.example.com/watch ]] ||
+  fail "the browser got the wrong arguments from the scratch manager: $(<"$browser_log")"
+printf 'ok: the helper finds the manager under the config home\n'
+
+# A bytecode cache keys on the source's modification time (whole seconds) and
+# size. An edit that keeps both -- same-length change within the same second,
+# the way a quick fix or a revert lands -- would keep running the old code if
+# the manager were loaded from a cache. Swap two letters in the browser flag
+# and restore the old mtime: the next launch must use the new source.
+scratch_manager="$test_root/config/hypr/webapp/manager.py"
+cp -p "$scratch_manager" "$test_root/manager.stamp"
+size_before=$(stat -c %s "$scratch_manager")
+sed -i 's|cmd = \[browser, f"--app={url}"\]|cmd = [browser, f"--aap={url}"]|' "$scratch_manager"
+touch -r "$test_root/manager.stamp" "$scratch_manager"
+[[ $(stat -c %s "$scratch_manager") == "$size_before" ]] ||
+  fail 'the stale-source fixture changed the manager size'
+grep -q -- '--aap=' "$scratch_manager" || fail 'the stale-source fixture did not edit the manager'
+launch_and_wait tube
+[[ $(<"$browser_log") == --aap=https://tube.example.com/watch ]] ||
+  fail "a same-size, same-second edit of manager.py was not picked up: $(<"$browser_log")"
+printf 'ok: an edit to manager.py is used by the very next launch\n'
+sed -i 's|--aap=|--app=|' "$scratch_manager"
+touch -r "$test_root/manager.stamp" "$scratch_manager"
+
+# ── every launch reads the metadata again ───────────────────────────────────
+sed -i 's|https://tube.example.com/watch|https://tube.example.com/edited?x=1#f|' \
+  "$test_root/data/webapps/apps/tube.toml"
+launch_and_wait tube
+[[ $(<"$browser_log") == '--app=https://tube.example.com/edited?x=1#f' ]] ||
+  fail "an edited URL was not picked up: $(<"$browser_log")"
+printf 'ok: an edited URL is used by the next launch\n'
+
+# ── the helper reports a failed launch where a menu user can see it ─────────
+cat > "$test_root/bin/notify-send" <<EOF
+#!/bin/sh
+printf '%s\n' "\$@" > "$test_root/notify.log"
+EOF
+chmod +x "$test_root/bin/notify-send"
+if PATH="$test_root/bin:$PATH" "$helper" nosuch; then
+  fail 'the helper succeeded for an unknown id'
+fi
+grep -qx 'Could not launch nosuch' "$test_root/notify.log" ||
+  fail "no notification for a failed launch: $(cat "$test_root/notify.log" 2>/dev/null)"
+grep -q "no web app with id 'nosuch'" "$test_root/notify.log" ||
+  fail 'the notification lost the error text'
+printf 'ok: a failed launch raises a notification\n'
+
+# ── WebApp is hand-written, so pin what the dataclass used to give ──────────
+python3 - "$repo_root/hypr/.config/hypr/webapp" <<'PY' || fail 'WebApp semantics regressed'
+import sys
+sys.path.insert(0, sys.argv[1])
+import weblib
+fields = dict(id="a", name="A", url="https://a.example.com/", icon="",
+              desktop_file="/d", wm_class="w", icon_source="generated",
+              created_at="t")
+app = weblib.WebApp(**fields)
+assert app.version == weblib.SCHEMA_VERSION
+assert app == weblib.WebApp(**fields)
+assert app != weblib.WebApp(**dict(fields, name="B"))
+assert app.__hash__ is None
+assert repr(app).startswith("WebApp(id='a', name='A', url='https://a.example.com/'")
+assert weblib.WebApp(*fields.values()).to_dict() == app.to_dict()
+app.name = "B"                                   # edit renames in place
+assert 'name = "B"' in app.to_toml()
+try:
+    weblib.WebApp(**{k: v for k, v in fields.items() if k != "url"})
+except TypeError:
+    pass
+else:
+    raise AssertionError("a missing field must still be an error")
+PY
+printf 'ok: WebApp keeps its fields, defaults, repr and equality\n'
 
 printf 'all webapp launch tests passed\n'

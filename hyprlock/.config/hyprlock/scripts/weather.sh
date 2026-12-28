@@ -22,7 +22,7 @@ valid_output() {
 
 if [[ -f "$cache_file" ]]; then
 	last_modified=$(stat -c %Y "$cache_file")
-	current_date=$(date +%s)
+	current_date=$EPOCHSECONDS
 	time_diff=$((current_date - last_modified))
 	cached_data=$(<"$cache_file")
 

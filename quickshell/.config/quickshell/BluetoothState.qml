@@ -23,6 +23,7 @@ Singleton {
   property string panelScreen: ""
 
   property bool available: false
+  property string adapter: ""
   property bool powered: false
   property bool scanning: false
   // Sorted device array. Ordering is driven from here; the zone models below
@@ -117,6 +118,12 @@ Singleton {
     const key = address || ""
     if (root.pendingFor(key) !== "")
       return
+    const args = address ? [address] : []
+    if (argument !== undefined)
+      args.push(argument)
+    // Bind a queued rename to the controller that supplied this device list.
+    if (action === "rename")
+      args.push(root.adapter)
     const next = {}
     for (const existing in root.pending)
       next[existing] = root.pending[existing]
@@ -125,7 +132,7 @@ Singleton {
     root.queue = root.queue.concat([{
       action: action,
       address: address || "",
-      argument: argument === undefined ? (address || "") : argument
+      args: args
     }])
     root.lastError = ""
     root.actionErrorActive = false
@@ -148,10 +155,8 @@ Singleton {
     root.queue = root.queue.slice(1)
     root.activeAction = job.action
     root.activeAddress = job.address
-    const command = [root.backend, job.action]
-    if (job.argument !== "")
-      command.push(job.argument)
-    actionProc.command = command
+    // Keep the empty argument that resets a BlueZ alias.
+    actionProc.command = [root.backend, job.action].concat(job.args)
     actionProc.running = true
   }
 
@@ -228,6 +233,13 @@ Singleton {
       root.enqueue("pair", device.address)
   }
 
+  signal renameFinished(string address, bool success)
+
+  function renameDevice(device, name) {
+    if (device && device.address)
+      root.enqueue("rename", device.address, name)
+  }
+
   function forgetDevice(device) {
     if (device && device.address)
       root.enqueue("forget", device.address)
@@ -258,9 +270,7 @@ Singleton {
       root.pairDevice(device)
   }
 
-  // Human label for a queued action, shown while it is pending. Lives here
-  // rather than in the panel because the hero card and the device rows both
-  // render it.
+  // Shown while an action is pending.
   function actionLabel(action) {
     switch (action) {
       case "connect": return "Connecting"
@@ -268,6 +278,7 @@ Singleton {
       case "pair": return "Pairing"
       case "trust": return "Trusting"
       case "untrust": return "Untrusting"
+      case "rename": return "Renaming"
       case "forget": return "Removing"
       case "power": return "Switching"
       default: return action
@@ -300,7 +311,7 @@ Singleton {
   // One model per panel zone, kept in step with `devices` by address so a poll
   // updates only the roles that actually changed. Splitting here rather than
   // filtering in QML is what makes a connect look like a device moving from
-  // the paired zone into the hero: the row leaves one model and enters another.
+  // the paired zone into the connected list: the row leaves one model and enters another.
   ListModel { id: connectedModel }
   ListModel { id: pairedModel }
   ListModel { id: discoveredModel }
@@ -350,10 +361,27 @@ Singleton {
   // Splits a sorted poll into the three zones and syncs each. Devices already
   // paired never appear in discovery, so an idle scan cannot duplicate rows.
   function syncModel(list) {
+    // Compare names across all sections. Lengthen the address suffix if two
+    // devices also share the last two bytes.
+    const counts = new Map()
+    for (const d of list) {
+      const key = d.name.toLowerCase()
+      counts.set(key, (counts.get(key) || 0) + 1)
+    }
+    for (const d of list) {
+      d.hint = ""
+      if (counts.get(d.name.toLowerCase()) < 2)
+        continue
+      let length = 5
+      while (length < d.address.length && list.some(other =>
+          other.address !== d.address && other.address.endsWith(d.address.slice(-length))))
+        length += 3
+      d.hint = d.address.slice(-length)
+    }
     root.syncInto(connectedModel, list.filter(device => device.connected))
     root.syncInto(pairedModel,
       list.filter(device => device.paired && !device.connected))
-    root.syncInto(discoveredModel, list.filter(device => !device.paired))
+    root.syncInto(discoveredModel, list.filter(device => !device.paired && !device.connected))
   }
 
   function syncInto(deviceModel, list) {
@@ -445,6 +473,8 @@ Singleton {
       try {
         const state = JSON.parse(statusOut.text)
         root.available = state.available === true
+        if (root.available)
+          root.adapter = state.adapter || ""
         root.powered = state.powered === true
         root.scanning = state.scanning === true
         const list = root.sortDevices(
@@ -484,6 +514,8 @@ Singleton {
         root.errorAddress = key
         root.lastError = actionErr.text.trim() || ("Bluetooth " + action + " failed")
       }
+      if (action === "rename")
+        root.renameFinished(key, code === 0)
       // Force a re-parse: the action changed state the poll must pick up.
       root.lastStatusRaw = ""
       root.refresh()

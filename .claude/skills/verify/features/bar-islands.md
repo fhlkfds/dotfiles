@@ -45,8 +45,9 @@ Preconditions:
   words. Exit code 124 is normal, because the smoke
   never quits.
 - **Check the left island.** Run
-  `$V smoke Workspaces --expect 'ok: workspaces smoke'`. Expect PASS with 10
-  ok lines. The workspace logic also has
+  `$V smoke Workspaces --expect 'ok: workspaces smoke'`. Expect PASS with 16
+  assertion lines plus the final success line, among them that a badge
+  entering or leaving keeps the other badges. The workspace logic also has
   `$V run --label workspaces-test -- bash tests/workspaces-module.test.sh`.
 - **Check the centre group.** Run
   `$V smoke BarCenter --expect 'bar centre smoke: ok'`. Expect PASS with 10
@@ -57,7 +58,9 @@ Preconditions:
 - **Check the tray and controls modules, one smoke each:**
   - `$V smoke SystemTray --expect 'ok: system tray smoke'` (12 ok)
   - `$V smoke AppLauncher --expect 'ok: App launcher clicks'` (4 ok)
-  - `$V smoke Bluetooth --expect 'ok: BluetoothState logic'` (42 ok)
+  - `$V smoke Bluetooth --expect 'ok: BluetoothState logic'` (51 ok)
+  - `$V shot bluetooth` opens the popup, renames one of two matching mice with
+    right-click and Enter, then restores it via the three dots. Expect three PNGs.
   - `$V smoke Network --expect 'ok: NetworkState logic'` (15 ok)
   - `$V smoke AudioPanel --expect 'ok: AudioPanel fixture rendering'` (13 ok)
   - battery: the whole [Battery panel](./battery-panel.md) journey.

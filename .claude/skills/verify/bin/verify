@@ -18,7 +18,7 @@ usage: verify <command> [options]
   smoke NAME [--expect LINE] [--env KEY=VALUE]... [--timeout SECONDS]
                                run quickshell/.config/quickshell/<NAME>Smoke.qml offscreen
   shot NAME [--env KEY=VALUE]... [--timeout SECONDS]
-                               drive a shot harness and save PNGs. NAME is battery-panel
+                               drive a shot harness and save PNGs. NAME is bluetooth (rename one of two mice), battery-panel
                                (click the real BatteryIcon, save icon + panel PNGs),
                                voice-caption (the dictation pill in five states, one PNG each)
                                or timer (the whole timer journey; --env TIMER_SHOT_FRAMES=1
@@ -349,6 +349,9 @@ cmd_smoke() {
 cmd_shot() {
   local name=${1:-} harness='' ok_line='' pngs_wanted=6 timeout=60 passed=''
   case $name in
+    bluetooth)
+      harness=BluetoothShot ok_line='ok: bluetooth shots' pngs_wanted=3
+      passed='opened both device controls, renamed one mouse and restored its name' ;;
     battery-panel)
       harness=BatteryPanelShot ok_line='ok: battery panel shots'
       passed='clicked icon opened panel, Escape closed it' ;;
@@ -361,7 +364,7 @@ cmd_shot() {
     notes)
       harness=NotesShot ok_line='ok: notes shots' pngs_wanted=5
       passed='typed, saved, searched, opened a private note and pinned two' ;;
-    *) die 'shot: harnesses are battery-panel, voice-caption, timer and notes' 2 ;;
+    *) die 'shot: harnesses are bluetooth, battery-panel, voice-caption, timer and notes' 2 ;;
   esac
   shift
   local -a envs=()
@@ -379,6 +382,10 @@ cmd_shot() {
   rm -rf -- "$sandbox/shell"
   cp -a "$shell_src" "$sandbox/shell"
   cp "$skill_dir/harness/$harness.qml" "$sandbox/shell/"
+  if [[ $name == bluetooth ]]; then
+    rm -f -- "$sandbox/home/11:22:33:44:55:66" "$sandbox/home/AA:BB:CC:DD:77:88"
+    envs+=("BLUETOOTH_CONTROL_BACKEND=$skill_dir/harness/bluetooth-fixture")
+  fi
   # Notes and pins left by an earlier shot would show up in this one.
   [[ $name != notes ]] || rm -rf -- "$sandbox/home/.local/share/notes" "$sandbox/home/.local/state/quickshell/notes"
   local status=0
