@@ -269,8 +269,10 @@ PY
 wait_for_reload() {
   local since=$1
   for _ in {1..20}; do
-    "$journalctl_bin" --user -u hyprvoice --since "@$since" -o cat --no-pager 2>/dev/null |
-      grep -Eq 'Config manager: (configuration successfully reloaded|failed to reload config|config still in legacy format|invalid config after reload)' &&
+    # Not a pipe: grep stops at the first match, and pipefail would then report
+    # the cut-off journalctl as a failure.
+    grep -Eq 'Config manager: (configuration successfully reloaded|failed to reload config|config still in legacy format|invalid config after reload)' \
+      < <("$journalctl_bin" --user -u hyprvoice --since "@$since" -o cat --no-pager 2>/dev/null) &&
       return 0
     sleep 0.1
   done
