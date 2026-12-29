@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Build Satty with the labelled side rail and install it beside the stock one.
+#
+# Satty's CSS and config can recolour its toolbars but not move or name a
+# button, so the rail is a patch on a pinned upstream commit. The result goes
+# to ~/.local/lib/satty-rail/satty, which capture/config.sh prefers when it is
+# there. Delete that folder to go back to stock Satty.
+set -euo pipefail
+
+usage() {
+  printf 'usage: %s [--dry-run] [--force]\n' "${0##*/}"
+  printf '  --dry-run  print the commands, change nothing\n'
+  printf '  --force    rebuild even when the installed build is current\n'
+}
+
+fail() {
+  printf 'install-satty-rail: %s\n' "$1" >&2
+  exit 1
+}
+
+dry_run=0
+force=0
+for argument in "$@"; do
+  case "$argument" in
+    --dry-run) dry_run=1 ;;
+    --force) force=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
+# Reviewed upstream commit: tag v0.23.1. Moving it means refreshing the patch.
+pin=${SATTY_RAIL_PIN:-a10ea53b2e9504da8f616852553eabc8dc0142de}
+source_url=${SATTY_RAIL_SOURCE:-https://github.com/Satty-org/Satty.git}
+git_command=${SATTY_RAIL_GIT:-git}
+cargo_command=${SATTY_RAIL_CARGO:-cargo}
+prefix=${SATTY_RAIL_PREFIX:-$HOME/.local/lib/satty-rail}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+script=$(readlink -f -- "${BASH_SOURCE[0]}")
+patch=${SATTY_RAIL_PATCH:-${script%/bin/*}/share/satty-rail/side-rail.patch}
+
+[[ $pin =~ ^[0-9a-f]{40}$ ]] || fail 'SATTY_RAIL_PIN must be a full 40-character commit SHA'
+[[ -r $patch ]] || fail "patch not found: $patch"
+
+read -r patch_hash _ < <(sha256sum -- "$patch")
+build="$pin $patch_hash"
+if ((!force)) && [[ -x $prefix/satty && -r $prefix/build ]] &&
+    [[ $(<"$prefix/build") == "$build" ]]; then
+  printf 'satty with the side rail is already current: %s\n' "$prefix/satty"
+  exit 0
+fi
+
+run() {
+  if ((dry_run)); then
+    printf '+'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+if ((dry_run)); then
+  work="$cache/satty-rail.XXXXXX"
+else
+  for tool in "$git_command" "$cargo_command"; do
+    command -v "$tool" >/dev/null 2>&1 ||
+      fail "$tool is missing; install the build tools with: sudo pacman -S --needed git rust gtk4 libadwaita"
+  done
+  mkdir -p -- "$cache" "$prefix"
+  work=$(mktemp -d -- "$cache/satty-rail.XXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+fi
+
+# Fetching the commit itself, not the tag, means a moved tag cannot change
+# what gets built.
+run "$git_command" init --quiet "$work"
+run "$git_command" -C "$work" fetch --quiet --depth 1 "$source_url" "$pin"
+run "$git_command" -C "$work" checkout --quiet --detach FETCH_HEAD
+if ((!dry_run)); then
+  got=$("$git_command" -C "$work" rev-parse HEAD)
+  [[ $got == "$pin" ]] || fail "fetched $got instead of the pinned $pin"
+fi
+run "$git_command" -C "$work" apply "$patch"
+run "$cargo_command" build --release --locked --bin satty --manifest-path "$work/Cargo.toml" --target-dir "$work/target"
+
+# Swap the finished binary in, so a failed build leaves the old one working.
+run install -m 755 -- "$work/target/release/satty" "$prefix/satty.new"
+run mv -f -- "$prefix/satty.new" "$prefix/satty"
+if ((dry_run)); then
+  printf '+ record build in %q\n' "$prefix/build"
+else
+  printf '%s\n' "$build" >"$prefix/build"
+  printf 'installed %s\n' "$prefix/satty"
+fi

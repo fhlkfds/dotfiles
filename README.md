@@ -42,7 +42,7 @@ contents into `~`.
 
 ```bash
 stow ai browser cliphist fastfetch greeter herdr hypr hyprlock kitty modes \
-     menu quickshell rofi screensaver security ssh systemd windows xdg zsh
+     menu quickshell rofi satty screensaver security ssh systemd windows xdg zsh
 ```
 
 **Or deploy packages individually:**
@@ -61,6 +61,7 @@ stow hypr        # ~/.config/hypr
 stow hyprlock    # ~/.config/hyprlock
 stow kitty       # ~/.config/kitty
 stow rofi        # ~/.config/rofi
+stow satty       # ~/.config/satty, ~/.local/bin/install-satty-rail
 stow fastfetch   # ~/.config/fastfetch
 stow menu        # ~/.config/lmenu, ~/.local/bin/lmenu
 stow quickshell  # ~/.config/quickshell
@@ -1032,6 +1033,8 @@ Each theme consistently updates:
   system)
 - **Rofi** — launcher colours via generated `current.rasi`
 - **Zsh / Powerlevel10k** — prompt colours via generated `current-theme.zsh`
+- **Satty** — screenshot editor colours via generated `satty/overrides.css`,
+  when the `satty` package is stowed
 - **Hyprlock** — lock screen colours
 - **Quickshell notifications** — cards, gradients, borders, countdown and radius
 - **Noctalia** — shell colour scheme
@@ -1397,6 +1400,54 @@ Preview a run with `arch-update-run start --dry-run`. Validate with
 `python3 tests/arch-update-run.test.py`, `bash tests/arch-updates.test.sh` and
 `bash tests/updates-widget.test.sh`.
 
+## Screenshot editor
+
+`Edit` on a screenshot notification opens [Satty](https://github.com/Satty-org/Satty).
+Stock Satty hides half of its 20 tools behind small triangles and names them only
+on hover. The `satty` package adds a side rail: every tool visible, named and with
+its shortcut, and above the picture only the options that do something for the
+tool in hand.
+
+```bash
+stow satty
+install-satty-rail --dry-run  # show the build steps
+install-satty-rail            # build it; takes a few minutes the first time
+theme set <slug>              # writes the editor's colours
+```
+
+The rail is a patch, `satty/.local/share/satty-rail/side-rail.patch`, because
+Satty's own CSS and config cannot move or name a button. `install-satty-rail`
+applies it to one pinned upstream commit (v0.23.1) and installs the result to
+`~/.local/lib/satty-rail/satty`, next to the packaged `satty`. The capture scripts
+use it when it is there; delete that folder to go back. `capture.sh doctor` prints
+which one opens. Building needs `git`, `rust`, `gtk4` and `libadwaita`.
+
+Pacman never touches this build, so a Satty update cannot break it, but it does
+not bring new features either. To move to a newer Satty, change the pin in the
+script, fix whatever `git apply` rejects, and save the new diff as the patch.
+
+| Letter | Tool | Letter | Tool |
+|---|---|---|---|
+| `V` | Select | `X` | Safe pixelate |
+| `C` | Crop | `W` | Erase |
+| `A` | Arrow | `D` | Pixelate |
+| `L` | Line | `U` | Blur |
+| `R` | Box | `G` | Highlight |
+| `E` | Circle | `S` | Spotlight |
+| `T` | Text | `Shift+U` | Blur around |
+| `N` | Number | `H` | Highlighter |
+| `O` | Image | `P` | Pen |
+| `Shift+X` | Black out | `B` | Brush |
+
+To hide private text use Black out, Safe pixelate or Erase. Pixelate and Blur
+keep traces of what is underneath, and the editor says so when you pick them.
+The patch also fixes a bug in stock Satty 0.23.1: after a quick drag, Pixelate,
+Safe pixelate and Erase could cover less than the box you dragged.
+
+Validate with `bash tests/satty-rail.test.sh`,
+`bash tests/capture-screenshot-editor.test.sh` and
+`python3 tests/test_theme_generator.py`.
+
 ## What's Included
 
 | Package | Tool | Description |
@@ -1406,6 +1457,7 @@ Preview a run with `arch-update-run start --dry-run`. Validate with
 | `hyprlock` | [Hyprlock](https://github.com/hyprwm/hyprlock) | Lock screen with music widget, weather, and multiple layouts |
 | `kitty` | [Kitty](https://sw.kovidgoyal.net/kitty/) | Terminal emulator with generated theme palette |
 | `rofi` | [Rofi](https://github.com/davatorium/rofi) | App launcher with generated colour theme on comet-glass layout |
+| `satty` | [Satty](https://github.com/Satty-org/Satty) | Screenshot editor — settings, theme colours, and the build script for the side rail |
 | `fastfetch` | [Fastfetch](https://github.com/fastfetch-cli/fastfetch) | System info with themed key colors |
 | `zsh` | Zsh | Shell config — `.zshrc` and `.p10k.zsh`; Oh My Zsh itself is installed separately |
 | `ssh` | autossh | Reconnecting SSH launcher and opt-in client keepalive fragment |

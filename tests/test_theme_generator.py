@@ -7,6 +7,7 @@ import configparser
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -142,6 +143,26 @@ class ThemeGeneratorTest(unittest.TestCase):
                 )
                 for name in ("kitty-theme.conf", "rofi-theme.rasi"):
                     self.assertIn(accent, (self.root / slug / "stage" / name).read_text())
+
+    def test_satty_colours_read_in_every_theme(self) -> None:
+        pairs = (
+            ("--rail-text", "--rail-surface"),
+            ("--rail-text", "--rail-raised"),
+            ("--rail-muted", "--rail-surface"),
+            ("--rail-on-accent", "--rail-accent"),
+            ("--rail-accent-text", "--rail-surface"),
+            ("--rail-danger", "--rail-surface"),
+            ("--rail-warning", "--rail-surface"),
+        )
+        for slug, theme in self.themes.items():
+            render_all(theme, self.root / slug)
+            css = (self.root / slug / "stage/satty-theme.css").read_text()
+            colours = dict(re.findall(r"(--[a-z-]+): (#[0-9a-fA-F]{6});", css))
+            for text, fill in pairs:
+                with self.subTest(theme=slug, text=text, fill=fill):
+                    self.assertGreaterEqual(
+                        tl.contrast_ratio(colours[text], colours[fill]), 4.5
+                    )
 
     def test_hyprland_portal_routes_settings_to_gtk(self) -> None:
         config = configparser.ConfigParser()

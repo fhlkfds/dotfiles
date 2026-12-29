@@ -39,4 +39,13 @@ output=$(doctor 0.57.0) || fail 'doctor failed on Hyprland 0.57.0'
 output=$(doctor '') || fail 'doctor failed without a Hyprland session'
 [[ $output != *'night light ->'* ]] || fail 'doctor guessed a version without a session'
 
+# The editor line names the side rail build once it is installed.
+editor_home="$test_root/home"
+[[ $(HOME="$editor_home" doctor '') == *$'\neditor      -> satty\n'* ]] || fail 'doctor did not name stock Satty'
+mkdir -p "$editor_home/.local/lib/satty-rail"
+printf '#!/bin/sh\n' >"$editor_home/.local/lib/satty-rail/satty"
+chmod +x "$editor_home/.local/lib/satty-rail/satty"
+[[ $(HOME="$editor_home" doctor '') == *"editor      -> $editor_home/.local/lib/satty-rail/satty"* ]] ||
+  fail 'doctor did not name the side rail build'
+
 printf 'ok capture-doctor\n'

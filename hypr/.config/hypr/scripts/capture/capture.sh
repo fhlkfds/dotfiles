@@ -66,8 +66,8 @@ case "$SUB" in
     check rofi                "capture menu"
     check notify-send         "notifications"
     check v4l2-ctl            "webcam detection"
-    printf '\nscreenshots -> %s\nrecordings  -> %s\nOCR langs   -> %s\n' \
-      "$SCREENSHOT_DIR" "$SCREENRECORD_DIR" "$OCR_LANGS"
+    printf '\nscreenshots -> %s\neditor      -> %s\nrecordings  -> %s\nOCR langs   -> %s\n' \
+      "$SCREENSHOT_DIR" "${SCREENSHOT_EDITOR%% *}" "$SCREENRECORD_DIR" "$OCR_LANGS"
     # Hyprland 0.56 and older copy screenshots after the screen shader, so the
     # night-light tint is baked in; upstream PR #15714 (in 0.57) copies first.
     # There is no flicker-free workaround, so report it rather than patch it.

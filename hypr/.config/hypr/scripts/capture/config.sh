@@ -21,7 +21,12 @@
 : "${SCREENSHOT_DIR:=$HOME/Pictures/screenshot}"
 
 # Opened by the "Edit" notification action. Empty disables the action.
-: "${SCREENSHOT_EDITOR:=satty --copy-command wl-copy --filename}"
+# `install-satty-rail` builds Satty with a labelled side rail into this path;
+# without it the stock Satty opens. The command is split on spaces, so a home
+# folder with one in its name gets the stock Satty too.
+_satty="$HOME/.local/lib/satty-rail/satty"
+[[ -x $_satty && $_satty != *[[:space:]]* ]] || _satty=satty
+: "${SCREENSHOT_EDITOR:=$_satty --copy-command wl-copy --filename}"
 
 # grim omits the pointer unless asked; set to 1 to bake the cursor in.
 : "${SCREENSHOT_CURSOR:=0}"

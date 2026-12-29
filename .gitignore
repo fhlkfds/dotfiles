@@ -21,6 +21,7 @@ greeter/.config/greeter/regreet.toml
 neovim/.config/nvim/colors/*.lua
 btop/.config/btop/themes/*.theme
 obsidian/.config/obsidian/snippets/generated-theme.css
+satty/.config/satty/overrides.css
 
 # ── Generated monitor/workspace state ─────────────────────────────────────────
 # Sources of truth are hypr/.config/hypr/monitor_profiles/<profile>.*.lua.
