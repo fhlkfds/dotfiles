@@ -512,6 +512,19 @@ def namespace(theme: Theme) -> dict[str, object]:
             >= contrast_ratio(theme.colors["foreground_bright"], c)
             else theme.colors["foreground_bright"]
         ),
+        # `readable(c, bg)` keeps the hue of `c` but moves it towards the
+        # theme's bright text until it reads on `bg` at 4.5:1 (WCAG AA). A
+        # fixed mix is too faint in some of the 23 themes and too grey in others.
+        readable=lambda c, bg: next(
+            (
+                mixed
+                for step in range(11)
+                if contrast_ratio(
+                    mixed := mix(c, theme.colors["foreground_bright"], step / 10), bg
+                ) >= 4.5
+            ),
+            theme.colors["foreground_bright"],
+        ),
     )
     return ns
 

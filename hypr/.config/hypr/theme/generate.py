@@ -56,6 +56,7 @@ OPTIONAL_TARGETS = {
     "neovim-theme.lua": "neovim",
     "btop-theme.tpl": "btop",
     "obsidian-theme.css": "obsidian",
+    "satty-theme.css": "satty",
     "t3code-theme.json": "t3code",
 }
 
@@ -63,6 +64,7 @@ OPTIONAL_DEPLOY_DIRS = {
     "neovim": Path("nvim/colors"),
     "btop": Path("btop/themes"),
     "obsidian": Path("obsidian/snippets"),
+    "satty": Path("satty"),
 }
 
 
@@ -108,6 +110,7 @@ def targets(prefix: Path, theme: tl.Theme) -> list[tl.Artifact]:
             "obsidian-theme.css",
             prefix / "obsidian/snippets/generated-theme.css",
         ),
+        tl.Artifact("satty-theme.css", prefix / "satty/overrides.css"),
         tl.Artifact("t3code-theme.json", _t3code_theme_dest(prefix)),
     ]
 

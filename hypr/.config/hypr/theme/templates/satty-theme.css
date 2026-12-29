@@ -1,0 +1,28 @@
+/* {{ theme_name }} colours for the Satty side rail.
+ * GENERATED from themes/{{ theme_slug }}/colors.toml -- do not edit.
+ *
+ * Only colours: the layout is in Satty itself, patched by install-satty-rail.
+ * Stock Satty ignores the --rail-* names, so this file is safe for both.
+ */
+:root {
+  --rail-surface: {{ surface }};
+  --rail-text: {{ foreground_bright }};
+  --rail-muted: {{ readable(mix(surface, foreground_bright, 0.75), surface) }};
+  --rail-line: {{ mix(surface, foreground_bright, 0.18) }};
+  --rail-hover: {{ mix(surface, foreground_bright, 0.09) }};
+  --rail-raised: {{ mix(surface, foreground_bright, 0.17) }};
+  --rail-accent: {{ accent }};
+  --rail-accent-text: {{ readable(accent, surface) }};
+  --rail-on-accent: {{ readable("#ffffff" if fg_on(accent) == background_alt and not is_dark else fg_on(accent), accent) }};
+  --rail-danger: {{ readable(red, surface) }};
+  --rail-warning: {{ readable(yellow, surface) }};
+
+  --accent-bg-color: {{ accent }};
+  --accent-fg-color: {{ readable("#ffffff" if fg_on(accent) == background_alt and not is_dark else fg_on(accent), accent) }};
+  --accent-color: {{ accent }};
+}
+
+.outer_box,
+.inner_box {
+  background-color: {{ background_alt }};
+}

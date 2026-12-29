@@ -1,0 +1,1308 @@
+diff --git a/src/app.rs b/src/app.rs
+index 189120a..31e7e49 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -7,9 +7,8 @@ use crate::sketch_board::{
+ };
+ use crate::style::{Color, Size, StyleScope};
+ use crate::tools::Tools;
+-use crate::ui::toolbars::{
+-    StyleToolbar, StyleToolbarInput, ToolbarEvent, ToolsToolbar, ToolsToolbarInput,
+-};
++use crate::ui::side_rail::{SideRail, action_buttons};
++use crate::ui::toolbars::{StyleToolbar, StyleToolbarInput, ToolbarEvent, ToolsToolbarInput};
+ use crate::{generate_profile_output, icons, ui};
+ use relm4::adw::gdk;
+ use relm4::adw::gdk::{DisplayManager, FullscreenMode, Rectangle, Toplevel};
+@@ -18,7 +17,7 @@ use relm4::adw::prelude::ApplicationExt;
+ use relm4::gtk::gdk_pixbuf::Pixbuf;
+ use relm4::gtk::prelude::{
+     BoxExt, Cast, DisplayExt, EventControllerExt, GtkWindowExt, MonitorExt, NativeExt, ObjectExt,
+-    StaticType, ToplevelExt, WidgetExt,
++    OrientableExt, StaticType, ToplevelExt, WidgetExt,
+ };
+ use relm4::gtk::{CssProvider, Window};
+ use relm4::{
+@@ -35,10 +34,8 @@ pub static APP_BROKER: relm4::MessageBroker<AppInput> = relm4::MessageBroker::ne
+ struct App {
+     image_dimensions: (i32, i32),
+     sketch_board: Controller<SketchBoard>,
+-    tools_toolbar: Controller<ToolsToolbar>,
++    side_rail: Controller<SideRail>,
+     style_toolbar: Controller<StyleToolbar>,
+-    outer_box: gtk::Box,
+-    overlay: gtk::Overlay,
+     toast_overlay: adw::ToastOverlay,
+ }
+ 
+@@ -57,7 +54,6 @@ pub enum AppInput {
+     ScaleFactorChanged,
+     SetFill(bool),
+     SetRoundCaps(bool),
+-    FullscreenChanged(bool),
+     DimensionsUpdate(Vec2D),
+     LineDimensionsUpdate(Vec2D),
+     ToolEditingChanged(bool),
+@@ -224,16 +220,30 @@ impl Component for App {
+ 
+             #[local_ref]
+             toast_overlay_clone -> adw::ToastOverlay {
+-                #[local_ref]
+-                outer_box_clone -> gtk::Box {
++                gtk::Box {
++                    set_orientation: gtk::Orientation::Vertical,
+                     add_css_class: "outer_box",
+-                    append = model.tools_toolbar.widget(),
+                     #[local_ref]
+-                    overlay_clone -> gtk::Overlay {
+-                        add_css_class: "overlay",
+-                        model.sketch_board.widget(),
++                    options_bar -> gtk::Box {
++                        add_css_class: "options-bar",
++                        // on a narrow window the options scroll, so that they do not
++                        // force it wider than its tile
++                        gtk::ScrolledWindow {
++                            set_policy: (gtk::PolicyType::External, gtk::PolicyType::Never),
++                            set_hexpand: true,
++                            set_child: Some(model.style_toolbar.widget()),
++                        },
++                        append = &action_buttons(model.sketch_board.sender()),
++                    },
++                    gtk::Box {
++                        set_vexpand: true,
++                        append = model.side_rail.widget(),
++                        gtk::Overlay {
++                            add_css_class: "overlay",
++                            set_hexpand: true,
++                            model.sketch_board.widget(),
++                        },
+                     },
+-                    append = model.style_toolbar.widget(),
+                 },
+            },
+ 
+@@ -256,7 +266,7 @@ impl Component for App {
+                 self.resize_window_initial(root, sender)
+             }
+             AppInput::SetToolbarsDisplay(visible) => {
+-                self.tools_toolbar
++                self.side_rail
+                     .sender()
+                     .emit(ToolsToolbarInput::SetVisibility(visible));
+                 self.style_toolbar
+@@ -264,7 +274,7 @@ impl Component for App {
+                     .emit(StyleToolbarInput::SetVisibility(visible));
+             }
+             AppInput::ToggleToolbarsDisplay => {
+-                self.tools_toolbar
++                self.side_rail
+                     .sender()
+                     .emit(ToolsToolbarInput::ToggleVisibility);
+                 self.style_toolbar
+@@ -272,7 +282,7 @@ impl Component for App {
+                     .emit(StyleToolbarInput::ToggleVisibility);
+             }
+             AppInput::ToolSwitchShortcut(tool) => {
+-                self.tools_toolbar
++                self.side_rail
+                     .sender()
+                     .emit(ToolsToolbarInput::SwitchSelectedTool(tool));
+             }
+@@ -327,21 +337,6 @@ impl Component for App {
+                     .sender()
+                     .emit(SketchBoardInput::ScaleFactorChanged);
+             }
+-            AppInput::FullscreenChanged(fullscreen) => {
+-                let tools = self.tools_toolbar.widget();
+-                let style = self.style_toolbar.widget();
+-                if fullscreen {
+-                    self.outer_box.remove(tools);
+-                    self.outer_box.remove(style);
+-                    self.overlay.add_overlay(tools);
+-                    self.overlay.add_overlay(style);
+-                } else {
+-                    self.overlay.remove_overlay(tools);
+-                    self.overlay.remove_overlay(style);
+-                    self.outer_box.prepend(tools);
+-                    self.outer_box.append(style);
+-                }
+-            }
+             AppInput::DimensionsUpdate(dimensions) => {
+                 self.style_toolbar
+                     .sender()
+@@ -353,7 +348,7 @@ impl Component for App {
+                     .emit(StyleToolbarInput::LineDimensionsChanged(delta));
+             }
+             AppInput::ToolEditingChanged(editing) => {
+-                self.tools_toolbar
++                self.side_rail
+                     .sender()
+                     .emit(ToolsToolbarInput::SetToolEditing(editing));
+                 self.style_toolbar
+@@ -418,7 +413,7 @@ impl Component for App {
+                 });
+ 
+         // Toolbars
+-        let tools_toolbar = ToolsToolbar::builder()
++        let side_rail = SideRail::builder()
+             .launch(())
+             .forward(sketch_board.sender(), SketchBoardInput::ToolbarEvent);
+ 
+@@ -426,21 +421,22 @@ impl Component for App {
+             .launch(())
+             .forward(sketch_board.sender(), SketchBoardInput::ToolbarEvent);
+ 
+-        let outer_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+-        let outer_box_clone = outer_box.clone();
+-        let overlay = gtk::Overlay::new();
+-        let overlay_clone = overlay.clone();
++        // hides with its options, so the action buttons go too
++        let options_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
++        style_toolbar
++            .widget()
++            .bind_property("visible", &options_bar, "visible")
++            .sync_create()
++            .build();
+         let toast_overlay = adw::ToastOverlay::new();
+         let toast_overlay_clone = toast_overlay.clone();
+ 
+         // Model
+         let model = App {
+             sketch_board,
+-            tools_toolbar,
++            side_rail,
+             style_toolbar,
+             image_dimensions,
+-            outer_box,
+-            overlay,
+             toast_overlay,
+         };
+ 
+@@ -490,15 +486,6 @@ impl Component for App {
+             }
+         });
+ 
+-        let sender_clone = sender.clone();
+-        root.connect_notify(Some("fullscreened"), move |window, _| {
+-            if window.is_fullscreen() {
+-                sender_clone.input(AppInput::FullscreenChanged(true));
+-            } else {
+-                sender_clone.input(AppInput::FullscreenChanged(false));
+-            }
+-        });
+-
+         // on Wayland the drag position is reported as (0,0) until the first
+         // motion event and gtk picks the drop chain there, which may be a
+         // toolbar; the drop target sits on the window so that it is part of
+diff --git a/src/assets/default.css b/src/assets/default.css
+index 8a7ec35..6d26b39 100644
+--- a/src/assets/default.css
++++ b/src/assets/default.css
+@@ -84,3 +84,155 @@ spinbutton.size-spin {
+     border-top-color: @accent_bg_color;
+     border-top-color: var(--accent-bg-color);
+ }
++
++/* Side rail layout. The --rail-* colors come from overrides.css, which the
++   dotfiles theme generator writes; without it the Adwaita colors apply. */
++.options-bar,
++.side-rail {
++    color: var(--rail-text, var(--headerbar-fg-color));
++    background-color: var(--rail-surface, var(--headerbar-bg-color));
++}
++
++.options-bar {
++    min-height: 51px;
++    padding: 0 10px 0 16px;
++    border-bottom: 1px solid var(--rail-line, var(--border-color));
++}
++
++.side-rail {
++    border-right: 1px solid var(--rail-line, var(--border-color));
++}
++
++.side-rail > viewport > box {
++    padding: 8px;
++}
++
++.side-rail separator,
++.options-bar separator {
++    background-color: var(--rail-line, var(--border-color));
++}
++
++.side-rail separator {
++    min-height: 1px;
++    margin: 7px 0;
++}
++
++.side-rail button,
++.options-bar button {
++    min-height: 0;
++    min-width: 0;
++    padding: 0;
++    border-radius: 7px;
++    font-weight: 500;
++    color: inherit;
++    background: none;
++    box-shadow: none;
++}
++
++.side-rail button {
++    min-height: 30px;
++    padding: 0 9px 0 10px;
++    -gtk-icon-size: 18px;
++}
++
++.side-rail label {
++    min-width: 88px;
++}
++
++.side-rail label.key {
++    min-width: 0;
++    font-size: 0.82em;
++    color: var(--rail-muted, inherit);
++}
++
++.options-bar button {
++    min-height: 32px;
++    padding: 0 8px;
++    -gtk-icon-size: 18px;
++}
++
++.side-rail button:hover,
++.options-bar button:hover {
++    background-color: var(--rail-hover, alpha(currentColor, 0.08));
++}
++
++.side-rail button:checked,
++.options-bar button.copy {
++    font-weight: 700;
++    color: var(--rail-on-accent, var(--accent-fg-color));
++    background-color: var(--rail-accent, var(--accent-bg-color));
++}
++
++.side-rail button:checked label.key {
++    color: inherit;
++}
++
++.options-bar .title {
++    font-weight: 700;
++    -gtk-icon-size: 18px;
++}
++
++.options-bar .styling-selection .title {
++    color: var(--rail-accent-text, var(--accent-color));
++}
++
++.options-bar .swatch {
++    -gtk-icon-size: 20px;
++    border-radius: 6px;
++}
++
++.options-bar .options button {
++    min-width: 16px;
++}
++
++.options-bar button:checked,
++.options-bar button.on,
++.options-bar button.save {
++    font-weight: 700;
++    background-color: var(--rail-raised, alpha(currentColor, 0.16));
++}
++
++.options-bar button.color {
++    padding: 0 6px;
++}
++
++.options-bar button.color:checked {
++    background: none;
++    box-shadow: inset 0 0 0 2px currentColor;
++}
++
++.options-bar .size-button {
++    padding: 0 9px;
++}
++
++.options-bar .size-spin button {
++    padding: 0 5px;
++    border: none;
++}
++
++.options-bar .delete {
++    color: var(--rail-danger, var(--error-color));
++}
++
++.options-bar .hint {
++    margin: 0 12px;
++}
++
++.options-bar .hint.warning {
++    font-weight: 700;
++    color: var(--rail-warning, var(--warning-color));
++}
++
++.options-bar .dimensions {
++    margin-right: 10px;
++    font-feature-settings: "tnum";
++}
++
++.options-bar .output {
++    padding: 0 13px 0 10px;
++    margin-left: 6px;
++}
++
++.options-bar .own-style-indicator {
++    opacity: 0;
++}
+diff --git a/src/sketch_board.rs b/src/sketch_board.rs
+index deacbce..f032082 100644
+--- a/src/sketch_board.rs
++++ b/src/sketch_board.rs
+@@ -29,7 +29,7 @@ use crate::style::{Color, Size, SizePreset, Style, StyleField, StyleFields, Styl
+ 
+ use crate::tools::{
+     ImagePlacement, PointerTool, RenderingMode, TextTool, Tool, ToolEvent, ToolUpdateResult, Tools,
+-    ToolsManager,
++    ToolsManager, tool_of,
+ };
+ use crate::ui::toolbars::ToolbarEvent;
+ use xdg::BaseDirectories;
+@@ -421,20 +421,27 @@ impl SketchBoard {
+ 
+     /// The style of the drawable selected with the pointer, if it has one.
+     fn selection_style(&self) -> Option<Style> {
++        self.styled_selection().map(|(_, style)| style)
++    }
++
++    /// The tool and style of the drawable selected with the pointer.
++    fn styled_selection(&self) -> Option<(Tools, Style)> {
+         if !self.styling_selection() {
+             return None;
+         }
+         let index = self.pointer_tool.borrow().selected_index()?;
+         let drawable = self.renderer.get_drawable_clone(index)?;
+-        drawable.get_style().copied()
++        let style = drawable.get_style().copied()?;
++        Some((tool_of(drawable.as_ref()), style))
+     }
+ 
+     /// Tells the style toolbar what its changes apply to, if that changed; a
+     /// new selection also brings its style to the toolbar.
+     fn emit_style_scope(&mut self, sender: &ComponentSender<Self>) {
+-        let selection_style = self.selection_style();
+-        let scope = if selection_style.is_some() {
+-            StyleScope::Selection
++        let selection = self.styled_selection();
++        let selection_style = selection.map(|(_, style)| style);
++        let scope = if let Some((tool, _)) = selection {
++            StyleScope::Selection(tool)
+         } else {
+             let tool = self.active_tool_type();
+             StyleScope::Tool(tool, self.tool_style(tool).own)
+@@ -1454,6 +1461,7 @@ impl SketchBoard {
+             ToolbarEvent::Undo => self.handle_undo(&sender),
+             ToolbarEvent::Redo => self.handle_redo(&sender),
+             ToolbarEvent::ClearAll => self.handle_clear_all(&sender),
++            ToolbarEvent::DeleteSelection => self.delete_selection(&sender),
+             ToolbarEvent::ToggleFill => {
+                 self.style.fill = !self.style.fill;
+                 self.store_style_field(StyleField::Fill);
+@@ -1700,19 +1708,7 @@ impl SketchBoard {
+                 ToolUpdateResult::Unmodified
+             }
+             ShortcutCommand::Scale(scale) => self.handle_scale(scale),
+-            ShortcutCommand::DeleteSelection => {
+-                let pointer_selection = self.pointer_tool.borrow().selected_index();
+-                if let Some(idx) = pointer_selection {
+-                    self.deselect(&sender);
+-                    self.renderer.set_hidden_drawable_index(None);
+-                    self.renderer.remove_drawable(idx);
+-                    // without the drawable, also without a deleted crop
+-                    self.emit_shape_dimensions(&sender, self.current_output_dimensions());
+-                    ToolUpdateResult::Redraw
+-                } else {
+-                    ToolUpdateResult::Unmodified
+-                }
+-            }
++            ShortcutCommand::DeleteSelection => self.delete_selection(&sender),
+             ShortcutCommand::RaiseSelection => self.move_selection_layer(1),
+             ShortcutCommand::LowerSelection => self.move_selection_layer(-1),
+             ShortcutCommand::ClearAll => self.handle_clear_all(&sender),
+@@ -1729,6 +1725,19 @@ impl SketchBoard {
+         }
+     }
+ 
++    fn delete_selection(&mut self, sender: &ComponentSender<Self>) -> ToolUpdateResult {
++        let pointer_selection = self.pointer_tool.borrow().selected_index();
++        let Some(idx) = pointer_selection else {
++            return ToolUpdateResult::Unmodified;
++        };
++        self.deselect(sender);
++        self.renderer.set_hidden_drawable_index(None);
++        self.renderer.remove_drawable(idx);
++        // without the drawable, also without a deleted crop
++        self.emit_shape_dimensions(sender, self.current_output_dimensions());
++        ToolUpdateResult::Redraw
++    }
++
+     fn update_pointer_tool_selection(&mut self, index: usize, refresh: bool) -> ToolUpdateResult {
+         let Some(drawable) = self.renderer.get_drawable_clone(index) else {
+             return ToolUpdateResult::Unmodified;
+diff --git a/src/style.rs b/src/style.rs
+index 74ab5c5..5859794 100644
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -56,8 +56,8 @@ impl StyleField {
+ pub enum StyleScope {
+     /// the active tool, with the fields it has itself
+     Tool(Tools, StyleFields),
+-    /// the drawable selected with the pointer
+-    Selection,
++    /// the drawable selected with the pointer, and the tool it is styled like
++    Selection(Tools),
+ }
+ 
+ /// The fields a tool has itself, the others come from the shared style.
+diff --git a/src/tools/highlight.rs b/src/tools/highlight.rs
+index 05a309f..aaea7c7 100644
+--- a/src/tools/highlight.rs
++++ b/src/tools/highlight.rs
+@@ -39,7 +39,7 @@ pub enum Highlighters {
+ }
+ 
+ #[derive(Clone, Debug)]
+-struct BlockHighlight {
++pub struct BlockHighlight {
+     mode: Highlighters,
+     shared_spotlight_alpha: Option<Arc<Mutex<f32>>>,
+     origin: Vec2D,
+@@ -52,6 +52,10 @@ struct BlockHighlight {
+ }
+ 
+ impl BlockHighlight {
++    pub fn mode(&self) -> Highlighters {
++        self.mode
++    }
++
+     // For an ellipse, the dragged box is the rectangle whose corners lie on the
+     // ellipse, like for the Ellipse tool. Otherwise it is the box itself.
+     fn dragged_box(&self) -> (Vec2D, Vec2D) {
+diff --git a/src/tools/mod.rs b/src/tools/mod.rs
+index 4de172a..8c879e1 100644
+--- a/src/tools/mod.rs
++++ b/src/tools/mod.rs
+@@ -507,6 +507,39 @@ fn shared_crop_tool() -> Rc<RefCell<CropTool>> {
+     })
+ }
+ 
++/// The tool whose options fit `drawable`. Pen, brush and highlighter share one
++/// drawable and the same options, as do the pixelate tools and both blurs.
++pub fn tool_of(drawable: &dyn Drawable) -> Tools {
++    let any = drawable.as_any();
++    if any.is::<arrow::Arrow>() {
++        Tools::Arrow
++    } else if any.is::<line::Line>() {
++        Tools::Line
++    } else if any.is::<rectangle::Rectangle>() {
++        Tools::Rectangle
++    } else if any.is::<ellipse::Ellipse>() {
++        Tools::Ellipse
++    } else if any.is::<brush::BrushDrawable>() {
++        Tools::Pen
++    } else if any.is::<Text>() {
++        Tools::Text
++    } else if any.is::<marker::Marker>() {
++        Tools::Marker
++    } else if any.is::<pixelate::Pixelate>() {
++        Tools::Pixelate
++    } else if any.is::<blur::Blur>() {
++        Tools::Blur
++    } else if let Some(highlight) = any.downcast_ref::<highlight::BlockHighlight>() {
++        match highlight.mode() {
++            Highlighters::Block => Tools::BlockHighlighter,
++            Highlighters::Spotlight => Tools::HighlightSpotlight,
++            Highlighters::Blackout => Tools::Blackout,
++        }
++    } else {
++        Tools::Pointer
++    }
++}
++
+ #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Hash)]
+ pub enum Tools {
+     Pointer,
+diff --git a/src/tools/pixelate.rs b/src/tools/pixelate.rs
+index feecfa1..1389f76 100644
+--- a/src/tools/pixelate.rs
++++ b/src/tools/pixelate.rs
+@@ -467,6 +467,10 @@ impl Tool for PixelateTool {
+                         ToolUpdateResult::Redraw
+                     } else {
+                         a.editing = false;
++                        // The image is from the last frame drawn during the drag,
++                        // which can be smaller than the box at its end. Keeping it
++                        // would leave part of what is being hidden uncovered.
++                        *a.cached_image.borrow_mut() = None;
+ 
+                         let result = a.clone_box();
+                         self.pixelate = None;
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+index 3c8d4e2..5501da0 100644
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -1,5 +1,7 @@
++#[allow(dead_code)]
+ mod tool_group_button;
+ pub(crate) use tool_group_button::close_active_tool_popover_if_outside;
+ pub mod common_dialogs;
+ pub(crate) mod log_dialog;
++pub mod side_rail;
+ pub mod toolbars;
+diff --git a/src/ui/side_rail.rs b/src/ui/side_rail.rs
+new file mode 100644
+index 0000000..7d6c54e
+--- /dev/null
++++ b/src/ui/side_rail.rs
+@@ -0,0 +1,342 @@
++//! The side rail: every tool visible, named and with its shortcut, plus the
++//! action buttons at the end of the options bar above the picture.
++
++use crate::{
++    configuration::{APP_CONFIG, Action},
++    keybindings::{ShortcutCommand, ShortcutRegistry},
++    sketch_board::SketchBoardInput,
++    style::StyleScope,
++    tools::Tools,
++    ui::toolbars::{ToolbarEvent, ToolsAction, ToolsToolbarActionGroup, ToolsToolbarInput},
++};
++use relm4::{
++    actions::{ActionablePlus, RelmAction, RelmActionGroup},
++    gtk::{gdk_pixbuf::gio::SimpleAction, prelude::*},
++    prelude::*,
++};
++
++pub struct ToolInfo {
++    tool: Tools,
++    pub name: &'static str,
++    pub icon: &'static str,
++    pub hint: &'static str,
++}
++
++const fn info(tool: Tools, name: &'static str, icon: &'static str, hint: &'static str) -> ToolInfo {
++    ToolInfo {
++        tool,
++        name,
++        icon,
++        hint,
++    }
++}
++
++/// The rail from top to bottom, one slice per group.
++#[rustfmt::skip]
++const GROUPS: [&[ToolInfo]; 6] = [
++    &[
++        info(Tools::Pointer, "Select", "cursor-regular", "Click something you drew to change it"),
++        info(Tools::Crop, "Crop", "crop-filled", "Drag over the part you want to keep"),
++    ],
++    &[
++        info(Tools::Arrow, "Arrow", "arrow-up-right-filled", "Point at something"),
++        info(Tools::Line, "Line", "minus-large", "Straight line"),
++        info(Tools::Rectangle, "Box", "checkbox-unchecked-regular", "Outline an area"),
++        info(Tools::Ellipse, "Circle", "circle-regular", "Circle something"),
++    ],
++    &[
++        info(Tools::Blackout, "Black out", "rectangle-landscape-filled", "Solid box, nothing left to read"),
++        info(Tools::FringePixelate, "Safe pixelate", "eye-off-regular", "Wipes the text, then pixelates"),
++        info(Tools::Fringe, "Erase", "tetris-app-regular", "Fills in with the colours around it"),
++        info(Tools::Pixelate, "Pixelate", "checkerboard", "Text might still be worked out"),
++        info(Tools::Blur, "Blur", "drop-regular", "Text might still be worked out"),
++    ],
++    &[
++        info(Tools::BlockHighlighter, "Highlight", "highlight-regular", "Tint an area"),
++        info(Tools::HighlightSpotlight, "Spotlight", "flashlight-regular", "Dim everything else"),
++        info(Tools::Lensblur, "Blur around", "lens-blur", "Blur everything else"),
++        info(Tools::Highlighter, "Highlighter", "format-ink-highlighter", "See-through freehand line"),
++    ],
++    &[
++        info(Tools::Text, "Text", "text-case-title-regular", "Click and type"),
++        info(Tools::Marker, "Number", "number-circle-1-regular", "Click to drop 1, 2, 3"),
++        info(Tools::Image, "Image", "image-regular", "Click where another picture should go"),
++    ],
++    &[
++        info(Tools::Pen, "Pen", "pen-regular", "Draw freehand"),
++        info(Tools::Brush, "Brush", "brush-fill", "Draw freehand with a brush"),
++    ],
++];
++
++pub fn tool_info(tool: Tools) -> &'static ToolInfo {
++    GROUPS
++        .iter()
++        .flat_map(|group| group.iter())
++        .find(|info| info.tool == tool)
++        .expect("every tool is in the rail")
++}
++
++/// Which options do something for a tool; the bar hides the others.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct Options {
++    pub color: bool,
++    pub sizes: Option<[&'static str; 3]>,
++    pub fill: Option<&'static str>,
++    pub round_caps: bool,
++}
++
++impl Options {
++    pub fn of(scope: StyleScope) -> Self {
++        let (StyleScope::Tool(tool, _) | StyleScope::Selection(tool)) = scope;
++        const LINE: [&str; 3] = ["Thin", "Medium", "Thick"];
++        const TEXT: [&str; 3] = ["Small", "Medium", "Large"];
++        const BLOCKS: [&str; 3] = ["Fine", "Medium", "Coarse"];
++        const STRENGTH: [&str; 3] = ["Light", "Medium", "Strong"];
++        let (color, sizes, fill, round_caps) = match tool {
++            Tools::Pen | Tools::Brush | Tools::Highlighter => (true, Some(LINE), None, false),
++            Tools::Line | Tools::Arrow => (true, Some(LINE), None, true),
++            Tools::Rectangle => (true, Some(LINE), Some("Fill"), true),
++            Tools::Ellipse => (true, Some(LINE), Some("Fill"), false),
++            Tools::Text => (true, Some(TEXT), None, false),
++            Tools::Marker => (true, Some(TEXT), Some("Square"), false),
++            Tools::BlockHighlighter => (true, Some(STRENGTH), Some("Square"), false),
++            Tools::HighlightSpotlight | Tools::Blur | Tools::Lensblur => {
++                (false, Some(STRENGTH), Some("Square"), false)
++            }
++            Tools::Pixelate | Tools::FringePixelate => (false, Some(BLOCKS), None, false),
++            Tools::Pointer | Tools::Crop | Tools::Fringe | Tools::Blackout | Tools::Image => {
++                (false, None, None, false)
++            }
++        };
++        Self {
++            color,
++            sizes,
++            fill,
++            round_caps,
++        }
++    }
++}
++
++/// Whether what the tool covers can be recovered from the saved picture.
++pub fn leaks(scope: StyleScope) -> bool {
++    matches!(scope, StyleScope::Tool(Tools::Pixelate | Tools::Blur, _))
++}
++
++fn shortcut(registry: &ShortcutRegistry, command: ShortcutCommand) -> Option<String> {
++    registry
++        .get_binding_for_command(command)
++        .map(|keys| keys.replace("Shift+", "⇧").replace("Ctrl+", "⌃"))
++}
++
++pub struct SideRail {
++    visible: bool,
++    tool_action: SimpleAction,
++}
++
++#[relm4::component(pub)]
++impl SimpleComponent for SideRail {
++    type Init = ();
++    type Input = ToolsToolbarInput;
++    type Output = ToolbarEvent;
++
++    view! {
++        root = gtk::ScrolledWindow {
++            set_hscrollbar_policy: gtk::PolicyType::Never,
++            set_vscrollbar_policy: gtk::PolicyType::Automatic,
++            set_propagate_natural_width: true,
++            // the names expand to push the shortcuts right, the rail must not
++            set_hexpand: false,
++            add_css_class: "side-rail",
++            #[watch]
++            set_visible: model.visible,
++
++            #[local_ref]
++            rows -> gtk::Box {
++                set_orientation: gtk::Orientation::Vertical,
++            },
++        }
++    }
++
++    fn update(&mut self, message: Self::Input, _sender: ComponentSender<Self>) {
++        match message {
++            ToolsToolbarInput::SetVisibility(visible) => self.visible = visible,
++            ToolsToolbarInput::ToggleVisibility => self.visible = !self.visible,
++            ToolsToolbarInput::SwitchSelectedTool(tool) => {
++                self.tool_action.change_state(&tool.to_variant());
++            }
++            ToolsToolbarInput::SetToolEditing(_) => {}
++        }
++    }
++
++    fn init(
++        _: Self::Init,
++        root: Self::Root,
++        sender: ComponentSender<Self>,
++    ) -> ComponentParts<Self> {
++        let output = sender.output_sender().clone();
++        let tool_action: RelmAction<ToolsAction> = RelmAction::new_stateful_with_target_value(
++            &APP_CONFIG.read().initial_tool(),
++            move |_, state, tool| {
++                *state = tool;
++                output.emit(ToolbarEvent::ToolSelected(tool));
++            },
++        );
++
++        let registry = ShortcutRegistry::from_config();
++        let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
++        for (i, group) in GROUPS.iter().enumerate() {
++            if i > 0 {
++                rows.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
++            }
++            for info in *group {
++                let name = gtk::Label::builder()
++                    .label(info.name)
++                    .xalign(0.0)
++                    .hexpand(true)
++                    .build();
++                let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
++                content.append(&gtk::Image::from_icon_name(info.icon));
++                content.append(&name);
++                if let Some(keys) = shortcut(&registry, ShortcutCommand::SelectTool(info.tool)) {
++                    let keys = gtk::Label::new(Some(&keys));
++                    keys.add_css_class("key");
++                    content.append(&keys);
++                }
++                let button = gtk::ToggleButton::builder()
++                    .focusable(false)
++                    .has_frame(false)
++                    .child(&content)
++                    .tooltip_text(info.hint)
++                    .build();
++                ActionablePlus::set_action::<ToolsAction>(&button, info.tool);
++                rows.append(&button);
++            }
++        }
++
++        let model = SideRail {
++            visible: !APP_CONFIG.read().default_hide_toolbars(),
++            tool_action: tool_action.clone().into(),
++        };
++        let widgets = view_output!();
++
++        let mut group = RelmActionGroup::<ToolsToolbarActionGroup>::new();
++        group.add_action(tool_action);
++        group.register_for_widget(&widgets.root);
++
++        ComponentParts { model, widgets }
++    }
++}
++
++/// Zoom, history and output buttons for the end of the options bar.
++pub fn action_buttons(sender: &relm4::Sender<SketchBoardInput>) -> gtk::Box {
++    let registry = ShortcutRegistry::from_config();
++    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
++    bar.set_valign(gtk::Align::Center);
++    bar.add_css_class("actions");
++    type SC = ShortcutCommand;
++    let buttons = [
++        (
++            "page-fit-regular",
++            None,
++            "Fit to window",
++            SC::Scale(0),
++            ToolbarEvent::ScaleFitToWindow,
++        ),
++        (
++            "resize-large-regular",
++            None,
++            "Actual size",
++            SC::Scale(100),
++            ToolbarEvent::ScaleOriginal,
++        ),
++        (
++            "recycling-bin",
++            None,
++            "Clear everything",
++            SC::ClearAll,
++            ToolbarEvent::ClearAll,
++        ),
++        (
++            "arrow-undo-filled",
++            None,
++            "Undo",
++            SC::Undo,
++            ToolbarEvent::Undo,
++        ),
++        (
++            "arrow-redo-filled",
++            None,
++            "Redo",
++            SC::Redo,
++            ToolbarEvent::Redo,
++        ),
++        (
++            "save-regular",
++            Some("Save"),
++            "Save as a file",
++            SC::RunAction(Action::SaveToFile),
++            ToolbarEvent::SaveFile,
++        ),
++        (
++            "copy-regular",
++            Some("Copy"),
++            "Copy the picture",
++            SC::RunAction(Action::SaveToClipboard),
++            ToolbarEvent::CopyClipboard,
++        ),
++    ];
++    for (icon, label, hint, command, event) in buttons {
++        let content = gtk::Box::new(gtk::Orientation::Horizontal, 7);
++        content.append(&gtk::Image::from_icon_name(icon));
++        if let Some(label) = label {
++            content.append(&gtk::Label::new(Some(label)));
++        }
++        let hint = match shortcut(&registry, command) {
++            Some(keys) => format!("{hint} ({keys})"),
++            None => hint.to_string(),
++        };
++        let button = gtk::Button::builder()
++            .focusable(false)
++            .has_frame(false)
++            .child(&content)
++            .tooltip_text(hint)
++            .build();
++        if let Some(label) = label {
++            button.add_css_class("output");
++            button.add_css_class(&label.to_lowercase());
++        }
++        let sender = sender.clone();
++        button.connect_clicked(move |_| sender.emit(SketchBoardInput::ToolbarEvent(event)));
++        bar.append(&button);
++    }
++    bar
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::style::StyleFields;
++
++    fn all_tools() -> Vec<Tools> {
++        (0..20u32)
++            .map(|n| Tools::from_variant(&n.to_variant()).expect("a tool"))
++            .collect()
++    }
++
++    #[test]
++    fn every_tool_is_in_the_rail_once() {
++        for tool in all_tools() {
++            let rows = GROUPS.iter().flat_map(|g| g.iter());
++            assert_eq!(rows.filter(|i| i.tool == tool).count(), 1, "{tool}");
++        }
++    }
++
++    #[test]
++    fn only_recoverable_tools_warn() {
++        let warned: Vec<Tools> = all_tools()
++            .into_iter()
++            .filter(|tool| leaks(StyleScope::Tool(*tool, StyleFields::default())))
++            .collect();
++        assert_eq!(warned, [Tools::Pixelate, Tools::Blur]);
++    }
++}
+diff --git a/src/ui/toolbars.rs b/src/ui/toolbars.rs
+index 71136bc..2fd3a2b 100644
+--- a/src/ui/toolbars.rs
++++ b/src/ui/toolbars.rs
+@@ -11,6 +11,7 @@ use crate::{
+ };
+ 
+ use crate::tools::GroupableTool;
++use crate::ui::side_rail::{Options, leaks, tool_info};
+ use crate::ui::tool_group_button::{ToolGroupButton, ToolGroupButtonInput, ToolGroupInit};
+ use relm4::gtk::{
+     gdk::Key,
+@@ -26,6 +27,9 @@ use relm4::{
+     prelude::*,
+ };
+ 
++/// Upstream's tool bar, replaced by the side rail. Left in place so the patch
++/// against upstream stays small.
++#[allow(dead_code)]
+ pub struct ToolsToolbar {
+     visible: bool,
+     tool_buttons: FactoryVecDeque<ToolGroupButton>,
+@@ -45,6 +49,9 @@ pub struct StyleToolbar {
+     // the active tool and the style fields it has itself, for the tooltips
+     scope: StyleScope,
+     palette_buttons: Vec<(gtk::ToggleButton, String)>,
++    palette_box: gtk::Box,
++    title_icon: gtk::Image,
++    title: gtk::Label,
+     // the triangles showing whether their field is the tool's own, see
+     // update_own_indicators
+     own_indicators: Vec<(OwnIndicator, gtk::Image)>,
+@@ -75,6 +82,7 @@ pub enum ToolbarEvent {
+     ToggleFill,
+     ToggleRoundCaps,
+     ClearAll,
++    DeleteSelection,
+     SaveFileAs,
+     ScaleFitToWindow,
+     ScaleOriginal,
+@@ -85,6 +93,7 @@ pub enum ToolsToolbarInput {
+     SetVisibility(bool),
+     ToggleVisibility,
+     SwitchSelectedTool(Tools),
++    #[allow(dead_code)]
+     SetToolEditing(bool),
+ }
+ 
+@@ -165,7 +174,13 @@ fn create_icon_pixbuf(color: Color) -> Pixbuf {
+ }
+ 
+ fn create_icon(color: Color) -> gtk::Image {
+-    gtk::Image::from_pixbuf(Some(&create_icon_pixbuf(color)))
++    let icon = gtk::Image::from_pixbuf(Some(&create_icon_pixbuf(color)));
++    icon.add_css_class("swatch");
++    // lets the rounded corners from the CSS cut the color
++    icon.set_overflow(gtk::Overflow::Hidden);
++    icon.set_halign(Align::Center);
++    icon.set_valign(Align::Center);
++    icon
+ }
+ 
+ /// Length and angle of a line from its start to its end. The angle is
+@@ -190,6 +205,7 @@ fn get_hint(shortcut_registry: &ShortcutRegistry, command: ShortcutCommand) -> S
+     }
+ }
+ 
++#[allow(dead_code)]
+ fn update_hint(
+     shortcut_registry: &ShortcutRegistry,
+     widget: &impl IsA<gtk::Widget>,
+@@ -525,11 +541,37 @@ pub enum ColorButtons {
+ }
+ 
+ impl StyleToolbar {
++    fn options(&self) -> Options {
++        Options::of(self.scope)
++    }
++
++    fn selecting(&self) -> bool {
++        matches!(self.scope, StyleScope::Selection(_))
++    }
++
++    fn hint(&self) -> String {
++        match self.scope {
++            StyleScope::Selection(_) => String::new(),
++            StyleScope::Tool(tool, _) => tool_info(tool).hint.to_string(),
++        }
++    }
++
++    /// Icon and name of what the options apply to.
++    fn update_title(&self) {
++        let (icon, name) = match self.scope {
++            StyleScope::Selection(_) => ("cursor-regular", "Selected"),
++            StyleScope::Tool(tool, _) => (tool_info(tool).icon, tool_info(tool).name),
++        };
++        self.title_icon.set_icon_name(Some(icon));
++        self.title.set_label(name);
++        self.palette_box.set_visible(self.options().color);
++    }
++
+     /// `hint` with whether `field` is the one of the active tool or the shared one.
+     fn scope_tooltip(&self, hint: &str, field: StyleField) -> String {
+         let name = field.name();
+         match self.scope {
+-            StyleScope::Selection => format!("{hint}\nselected annotation"),
++            StyleScope::Selection(_) => format!("{hint}\nselected annotation"),
+             // no own style hint if tool cannot have own style
+             StyleScope::Tool(tool, _) if !tool.has_own_style() => hint.to_string(),
+             StyleScope::Tool(_, own) if own.contains(field) => format!("{hint}\nown {name}"),
+@@ -545,7 +587,7 @@ impl StyleToolbar {
+                 StyleScope::Tool(tool, own) => {
+                     tool.has_own_style() && own.contains(indicator.field())
+                 }
+-                StyleScope::Selection => false,
++                StyleScope::Selection(_) => false,
+             };
+             image.set_visible(
+                 own && match indicator {
+@@ -632,24 +674,29 @@ impl Component for StyleToolbar {
+         root = gtk::Box {
+             set_orientation: gtk::Orientation::Horizontal,
+             set_spacing: 2,
+-            set_valign: Align::End,
+-            set_halign: Align::Center,
+-            add_css_class: "toolbar",
+-            add_css_class: "toolbar-bottom",
++            set_hexpand: true,
++            set_valign: Align::Center,
++            add_css_class: "options",
+             // changes apply to the drawable selected with the pointer only
+             #[watch]
+-            set_class_active: ("styling-selection", model.scope == StyleScope::Selection),
++            set_class_active: ("styling-selection", model.selecting()),
+ 
+             #[watch]
+             set_visible: model.visible,
+ 
+-            gtk::Separator {},
+             #[name(custom_color_button)]
+             gtk::ToggleButton {
+                 set_focusable: false,
+                 set_hexpand: false,
++                #[watch]
++                set_visible: model.options().color && model.selected_color == ColorButtons::Custom,
++                add_css_class: "color",
+ 
+                 gtk::Image::from_pixbuf(Some(&model.custom_color_pixbuf)) {
++                    add_css_class: "swatch",
++                    set_overflow: gtk::Overflow::Hidden,
++                    set_halign: Align::Center,
++                    set_valign: Align::Center,
+                     #[watch]
+                     set_from_pixbuf: Some(&model.custom_color_pixbuf)
+                 },
+@@ -663,18 +710,23 @@ impl Component for StyleToolbar {
+                 set_hexpand: false,
+ 
+                 set_icon_name: "color-regular",
+-                set_tooltip: "Pick custom color",
++                set_tooltip: "Any colour",
++                set_has_frame: false,
++                #[watch]
++                set_visible: model.options().color,
+ 
+                 connect_clicked => StyleToolbarInput::ShowColorDialog,
+             },
+-            gtk::Separator {},
+             #[name(size_small_button)]
+             gtk::ToggleButton {
+                 set_focusable: false,
+                 set_hexpand: false,
+                 add_css_class: "size-button",
+ 
+-                set_label: "S",
++                #[watch]
++                set_label: model.options().sizes.map_or("", |names| names[0]),
++                #[watch]
++                set_visible: model.options().sizes.is_some(),
+                 #[watch]
+                 set_tooltip: &model.scope_tooltip(
+                     &format!("{}: {}", model.size_hints[0], model.size_presets[0].value()),
+@@ -694,7 +746,10 @@ impl Component for StyleToolbar {
+                 set_hexpand: false,
+                 add_css_class: "size-button",
+ 
+-                set_label: "M",
++                #[watch]
++                set_label: model.options().sizes.map_or("", |names| names[1]),
++                #[watch]
++                set_visible: model.options().sizes.is_some(),
+                 #[watch]
+                 set_tooltip: &model.scope_tooltip(
+                     &format!("{}: {}", model.size_hints[1], model.size_presets[1].value()),
+@@ -714,7 +769,10 @@ impl Component for StyleToolbar {
+                 set_hexpand: false,
+                 add_css_class: "size-button",
+ 
+-                set_label: "L",
++                #[watch]
++                set_label: model.options().sizes.map_or("", |names| names[2]),
++                #[watch]
++                set_visible: model.options().sizes.is_some(),
+                 #[watch]
+                 set_tooltip: &model.scope_tooltip(
+                     &format!("{}: {}", model.size_hints[2], model.size_presets[2].value()),
+@@ -731,6 +789,8 @@ impl Component for StyleToolbar {
+             #[name(size_spin_button)]
+             gtk::SpinButton {
+                 add_css_class: "size-spin",
++                #[watch]
++                set_visible: model.options().sizes.is_some(),
+                 set_focusable: true,
+                 set_hexpand: false,
+                 set_adjustment: &gtk::Adjustment::new(
+@@ -740,8 +800,8 @@ impl Component for StyleToolbar {
+                     0.0),
+                 set_climb_rate: 1.0,
+                 set_numeric: true,
+-                set_digits: 1,
+-                set_width_chars: 5,
++                set_digits: 0,
++                set_width_chars: 3,
+                 set_alignment: 1.0,
+ 
+                 connect_value_changed[sender, updating = model.size_spin_updating.clone()] => move |spin_button| {
+@@ -776,62 +836,68 @@ impl Component for StyleToolbar {
+                     },
+                 },
+             },
+-            gtk::Separator {},
+-            gtk::Label {
+-                set_focusable: false,
+-                set_hexpand: false,
+-                set_margin_start: 0,
+-                set_width_chars: 9,
+-
+-                #[watch]
+-                set_text: &model.output_dimensions,
+-                set_tooltip: "Output dimensions (width x height)",
+-            },
+-            gtk::Label {
+-                set_focusable: false,
+-                set_hexpand: false,
+-                set_margin_start: 0,
+-                set_width_chars: 4,
+-
+-                #[watch]
+-                set_text: &model.aspect_ratio,
+-                set_tooltip: "Aspect Ratio",
+-            },
+-            gtk::Separator {},
+             #[name(fill_button)]
+             gtk::Button {
+                 set_focusable: false,
+-                set_hexpand: false,
+-
++                set_has_frame: false,
++                add_css_class: "switch",
+                 #[watch]
+-                set_tooltip: &model.scope_tooltip(&model.fill_hint, StyleField::Fill),
++                set_class_active: ("on", model.fill_enabled),
+                 #[watch]
+-                set_icon_name: if model.fill_enabled {
+-                    "paint-bucket-filled"
+-                } else {
+-                    "paint-bucket-regular"
+-                },
++                set_visible: model.options().fill.is_some(),
++                #[watch]
++                set_label: model.options().fill.unwrap_or_default(),
++                #[watch]
++                set_tooltip: &model.scope_tooltip(&model.fill_hint, StyleField::Fill),
+                 connect_clicked[sender] => move |_| {
+                     sender.output_sender().emit(ToolbarEvent::ToggleFill);
+                 },
+             },
+-            gtk::Separator {},
+             #[name(round_caps_button)]
+             gtk::Button {
+                 set_focusable: false,
+-                set_hexpand: false,
++                set_has_frame: false,
++                add_css_class: "switch",
+                 #[watch]
+-                set_tooltip: &model.scope_tooltip(&model.round_caps_hint, StyleField::RoundCaps),
++                set_class_active: ("on", model.round_caps_enabled),
+                 #[watch]
+-                set_icon_name: if model.round_caps_enabled {
+-                    "circle-line-filled"
+-                } else {
+-                    "square-filled"
+-                },
++                set_visible: model.options().round_caps,
++                set_label: "Round",
++                #[watch]
++                set_tooltip: &model.scope_tooltip(&model.round_caps_hint, StyleField::RoundCaps),
+                 connect_clicked[sender] => move |_| {
+                     sender.output_sender().emit(ToolbarEvent::ToggleRoundCaps);
+                 },
+             },
++            gtk::Button {
++                set_focusable: false,
++                set_has_frame: false,
++                add_css_class: "delete",
++                set_label: "Delete",
++                set_tooltip: "Delete what is selected (Delete)",
++                #[watch]
++                set_visible: model.selecting(),
++                connect_clicked[sender] => move |_| {
++                    sender.output_sender().emit(ToolbarEvent::DeleteSelection);
++                },
++            },
++            gtk::Label {
++                add_css_class: "hint",
++                set_hexpand: true,
++                set_xalign: 0.0,
++                set_ellipsize: gtk::pango::EllipsizeMode::End,
++                #[watch]
++                set_class_active: ("warning", leaks(model.scope)),
++                #[watch]
++                set_label: &model.hint(),
++            },
++            gtk::Label {
++                add_css_class: "dimensions",
++                #[watch]
++                set_text: &model.output_dimensions,
++                #[watch]
++                set_tooltip: &format!("Size of the saved picture\n{}", model.aspect_ratio),
++            },
+         },
+     }
+ 
+@@ -909,6 +975,7 @@ impl Component for StyleToolbar {
+             }
+             StyleToolbarInput::SetStyleScope(scope) => {
+                 self.scope = scope;
++                self.update_title();
+                 self.size_spin_button.set_tooltip_text(Some(
+                     &self.scope_tooltip(&self.size_spin_hint, StyleField::Size),
+                 ));
+@@ -925,7 +992,7 @@ impl Component for StyleToolbar {
+                 self.visible = !self.visible;
+             }
+             StyleToolbarInput::DimensionsChanged(size) => {
+-                self.output_dimensions = format!("{}x{}", size.x as u32, size.y as u32);
++                self.output_dimensions = format!("{} × {}", size.x as u32, size.y as u32);
+                 if size.x.abs() < f32::EPSILON || size.y.abs() < f32::EPSILON {
+                     self.aspect_ratio = "".to_string();
+                     return;
+@@ -964,6 +1031,7 @@ impl Component for StyleToolbar {
+     ) -> ComponentParts<Self> {
+         let shortcut_registry = ShortcutRegistry::from_config();
+ 
++        let palette_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+         let mut palette_buttons = Vec::new();
+         let mut own_indicators = Vec::new();
+         for (i, &color) in APP_CONFIG
+@@ -977,6 +1045,7 @@ impl Component for StyleToolbar {
+             let btn = gtk::ToggleButton::builder()
+                 .focusable(false)
+                 .hexpand(false)
++                .css_classes(["color"])
+                 .child(&create_icon(color))
+                 .build();
+             btn.set_action::<ColorAction>(ColorButtons::Palette(i as u64));
+@@ -987,7 +1056,7 @@ impl Component for StyleToolbar {
+                 Some(hint) => format!("color {} ({hint})", i + 1),
+                 None => format!("color {}", i + 1),
+             };
+-            root.prepend(&btn);
++            palette_box.prepend(&btn);
+             let indicator = OwnIndicator::Color(ColorButtons::Palette(i as u64));
+             own_indicators.push((indicator, add_own_indicator(&btn)));
+             palette_buttons.push((btn, color_tooltip));
+@@ -1031,6 +1100,9 @@ impl Component for StyleToolbar {
+             size_spin_updating: Rc::new(Cell::new(false)),
+             scope: StyleScope::Tool(initial_tool, initial_own),
+             palette_buttons,
++            palette_box: palette_box.clone(),
++            title_icon: gtk::Image::new(),
++            title: gtk::Label::builder().xalign(0.0).width_chars(11).build(),
+             own_indicators,
+             selected_color: ColorButtons::Palette(0),
+             size_spin_hint: get_hint(&shortcut_registry, ShortcutCommand::FocusSize),
+@@ -1048,6 +1120,14 @@ impl Component for StyleToolbar {
+         let widgets = view_output!();
+         model.size_spin_button = widgets.size_spin_button.clone();
+ 
++        let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
++        title_box.add_css_class("title");
++        title_box.append(&model.title_icon);
++        title_box.append(&model.title);
++        widgets.root.prepend(&palette_box);
++        widgets.root.prepend(&title_box);
++        model.update_title();
++
+         model.update_palette_tooltips();
+         widgets.size_spin_button.set_tooltip_text(Some(
+             &model.scope_tooltip(&model.size_spin_hint, StyleField::Size),

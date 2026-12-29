@@ -1,0 +1,52 @@
+# Screenshot editor settings. Works with stock Satty 0.23 and with the side
+# rail build from `install-satty-rail`. Colours of the window itself come from
+# overrides.css, which `theme set` generates.
+
+[general]
+# Pointing at something is the most common edit, so it needs no first click.
+initial-tool = "arrow"
+# Keep a new drawing selected, so picking a colour or size changes it.
+auto-select-new = true
+copy-command = "wl-copy"
+
+# Letters that match the names in the rail, and one each for the two tools that
+# have none. The old letters are unbound: with two for one tool, Satty shows
+# either of them at random.
+[keybinds]
+"a" = "arrow"
+"z" = "none"
+"l" = "line"
+"i" = "none"
+"n" = "marker"
+"m" = "none"
+"d" = "pixelate"
+"w" = "fringe" # Satty uses w to focus the size field
+
+# Mid-bright on purpose: each colour stands out at 3:1 or better on a dark
+# terminal and on a white page. White is there for dark pictures.
+[color-palette]
+palette = ["#e5484dff", "#d9730dff", "#2f9e50ff", "#3b82f6ff", "#a35cf0ff", "#ffffffff"]
+
+# An outline around labels, so they read on any picture.
+[style.text]
+fill = true
+round-caps = true
+
+# Half of Satty's own sizes: its number badges cover what they point at.
+[style.marker]
+small = 18
+medium = 26
+large = 44
+
+# Square corners on everything that hides: rounded ones leave the corners of
+# the dragged box uncovered.
+[style.blackout]
+round-caps = false
+[style.fringe-pixelate]
+round-caps = false
+[style.fringe]
+round-caps = false
+[style.pixelate]
+round-caps = false
+[style.blur]
+round-caps = false

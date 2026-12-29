@@ -1,0 +1,3 @@
+# A patch marks an unchanged blank line with a single space, which
+# `git diff --check` would report as trailing whitespace.
+*.patch -whitespace
