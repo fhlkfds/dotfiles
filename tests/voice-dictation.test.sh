@@ -168,6 +168,8 @@ export VOICE_DICTATION_NOTIFICATIONS="$notifications"
 export HYPRVOICE_STATE="$test_root/hyprvoice-state" VOICE_DICTATION_TARGET="$test_root/target"
 export HYPRVOICE_SEQUENCE="$test_root/sequence"
 export MEDIA_STATE_DIR="$test_root/media"
+# Never toggle a voice-test installed on this machine.
+export VOICE_DICTATION_VOICE_TEST="$test_root/no-voice-test"
 # Never write to a live voice-captions daemon's FIFO.
 export VOICE_CAPTIONS_CONTROL="$test_root/no-captions"
 export JOURNAL_CALLS="$test_root/journal-calls" VOICE_DICTATION_LAST="$test_root/state/voice-dictation/last.txt"
@@ -406,7 +408,7 @@ done
 # the original implementation via VOICE_DICTATION_REVIEW_CASES.
 for review_case in ${VOICE_DICTATION_REVIEW_CASES:-config failed-pause changed-player retry-stop failed-daemon missing-microphone interrupted-start interrupted-listening missing-playerctl media-symlink media-directory}; do
   printf idle >"$HYPRVOICE_STATE"
-  rm -f -- "$VOICE_DICTATION_TARGET" "$VOICE_DICTATION_TARGET.media" "$MEDIA_STATE_DIR"/*
+  rm -f -- "$VOICE_DICTATION_TARGET" "$VOICE_DICTATION_TARGET.media" "${MEDIA_STATE_DIR:?}"/*
   : >"$calls"
   case $review_case in
     config)
@@ -434,7 +436,7 @@ for review_case in ${VOICE_DICTATION_REVIEW_CASES:-config failed-pause changed-p
       HYPR_ACTIVE=0xbbb "$script" toggle
       ! grep -Eq ' play$' "$calls" || fail 'stopped or replaced player received play'
       printf idle >"$HYPRVOICE_STATE"
-      rm -f -- "$MEDIA_STATE_DIR"/*
+      rm -f -- "${MEDIA_STATE_DIR:?}"/*
       MEDIA_STATUS="$playing" HYPR_ACTIVE=0xaaa "$script" toggle
       printf 'Playing spotify\n' >"$MEDIA_STATE_DIR/spotify"
       : >"$MEDIA_STATE_DIR/chromium.instance42"
@@ -445,7 +447,7 @@ for review_case in ${VOICE_DICTATION_REVIEW_CASES:-config failed-pause changed-p
     retry-stop)
       for failure in toggle focus config; do
         printf idle >"$HYPRVOICE_STATE"
-        rm -f -- "$MEDIA_STATE_DIR"/*
+        rm -f -- "${MEDIA_STATE_DIR:?}"/*
         : >"$calls"
         MEDIA_STATUS='Playing spotify' HYPR_ACTIVE=0xaaa "$script" toggle
         failure_env=()

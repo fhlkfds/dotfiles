@@ -261,7 +261,13 @@ dismissal and the empty history.
 
 ## Voice dictation
 
-`SUPER+R` toggles dictation. It runs through
+`SUPER+R` toggles dictation through the `voice-dictation` script. Where
+`~/.local/bin/voice-test` is installed, the script toggles that app, and the
+rest of this section does not apply. If the dictation app is not running, a
+notification says so. Check which app the key uses with
+`voice-dictation toggle --dry-run`.
+
+Everywhere else it runs through
 [Hyprvoice](https://github.com/leonardotrapani/hyprvoice) and the
 `voice-dictation` script. The Hyprvoice service gets wrappers from
 `~/.local/libexec/hyprvoice-gpu` (Stow package `systemd`) through a drop-in that
@@ -364,7 +370,8 @@ same menu turns the service on and off. Hyprland's autostart starts it at
 login while it is enabled. If the daemon is stopped or broken,
 dictation works exactly as before, just without the live words and the pill.
 
-Validate with `bash tests/hyprvoice-gpu.test.sh`,
+Validate with `bash tests/voice-dictation-backend.test.sh`,
+`bash tests/hyprvoice-gpu.test.sh`,
 `bash tests/hyprvoice-clipboard.test.sh`, `bash tests/voice-dictation.test.sh`,
 `bash tests/voice-captions.test.sh`, `python3 tests/voice-captions.test.py` and
 `bash tests/voice-caption.test.sh`. Set `VOICE_CAPTIONS_REAL_MODEL_DIR` to an
