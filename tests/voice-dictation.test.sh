@@ -168,6 +168,8 @@ export VOICE_DICTATION_NOTIFICATIONS="$notifications"
 export HYPRVOICE_STATE="$test_root/hyprvoice-state" VOICE_DICTATION_TARGET="$test_root/target"
 export HYPRVOICE_SEQUENCE="$test_root/sequence"
 export MEDIA_STATE_DIR="$test_root/media"
+# Never toggle a voice-test installed on this machine.
+export VOICE_DICTATION_VOICE_TEST="$test_root/no-voice-test"
 # Never write to a live voice-captions daemon's FIFO.
 export VOICE_CAPTIONS_CONTROL="$test_root/no-captions"
 export JOURNAL_CALLS="$test_root/journal-calls" VOICE_DICTATION_LAST="$test_root/state/voice-dictation/last.txt"
