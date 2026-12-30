@@ -336,7 +336,10 @@ record_start() {
       local pos="${geo%% *}" dim="${geo#* }"
       width=${dim%x*}; height=${dim#*x}
       # Region recording is a newer gsr feature; check before relying on it.
-      if "$RECORDER" --help 2>&1 | grep -- '-region' >/dev/null; then
+      # gsr exits 1 after printing --help, so its status must not decide this.
+      local usage
+      usage=$("$RECORDER" --help 2>&1) || true
+      if [[ $usage == *-region* ]]; then
         gsr_args+=(-w region -region "${dim}+${pos%%,*}+${pos#*,}")
       else
         notify_error "This gpu-screen-recorder has no region support — recording the monitor instead"

@@ -154,17 +154,28 @@ PY
 # unused reservation without deleting partial output from a recorder.
 cat >"$test_root/bin/gpu-screen-recorder" <<'SH'
 #!/usr/bin/env bash
-if [[ ${1:-} == --help ]]; then printf '%s\n' '-region'; exit 0; fi
+# The real recorder prints its usage and then exits 1.
+if [[ ${1:-} == --help ]]; then printf '%s\n' '[-region WxH+X+Y]'; exit 1; fi
+printf '%s\n' "$@" >"$RECORDER_ARGS"
 [[ -z ${RECORDER_BYTES:-} ]] || printf '%s' "$RECORDER_BYTES" >"${!#}"
 exit 1
 SH
 chmod +x "$test_root/bin/gpu-screen-recorder"
+export RECORDER_ARGS="$test_root/recorder.args"
+: >"$NOTIFY_ARGS"
 if SCREENRECORD_DIR="$test_root/recordings" "$capture" record start --audio=none --target=region >/dev/null; then
   printf 'FAIL: failed recorder was reported as started\n' >&2; exit 1
 fi
 [[ -z $(find "$test_root/recordings" -name '*.mp4' -print) ]] || {
   printf 'FAIL: failed recorder left an unused reservation\n' >&2; exit 1;
 }
+# A selected region must be recorded as that region, not as the whole monitor.
+[[ $(head -n 4 "$RECORDER_ARGS" 2>/dev/null | tr '\n' ' ') == '-w region -region 100x100+0+0 ' ]] || {
+  printf 'FAIL: region recording did not pass the region to the recorder: %s\n' "$(cat "$RECORDER_ARGS" 2>&1)" >&2; exit 1;
+}
+if grep -Fq 'no region support' "$NOTIFY_ARGS"; then
+  printf 'FAIL: a recorder with region support was reported as lacking it\n' >&2; exit 1
+fi
 if SCREENRECORD_DIR="$test_root/recordings" RECORDER_BYTES=partial "$capture" record start --audio=none --target=region >/dev/null; then
   printf 'FAIL: failed partial recorder was reported as started\n' >&2; exit 1
 fi
