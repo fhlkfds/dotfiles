@@ -189,9 +189,11 @@ fi
 
 # wallpaper: ~/Pictures/Wallpapers is owned by wallpaper-sync, which links it to
 # its own worktree at origin/main rather than to this checkout's branch.
+# .*: tooling such as .claude and .github. Packages never start with a dot, and
+# stowing one links its contents straight into $HOME.
 is_excluded() {
   case $1 in
-    .github|docs|wiki|tests|system|setup|dotfiles|neovim|obsidian|wallpaper) return 0 ;;
+    .*|docs|wiki|tests|system|setup|dotfiles|neovim|obsidian|wallpaper) return 0 ;;
     *) return 1 ;;
   esac
 }
