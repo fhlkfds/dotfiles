@@ -23,7 +23,7 @@ git -C "$fixture_repo" config user.email dots@example.invalid
 mkdir -p "$fixture_repo/alpha/.config/alpha" \
   "$fixture_repo/hypr/.config/hypr" "$fixture_repo/hypr/.config/hypr/scripts" \
   "$fixture_repo/quickshell/.config/quickshell" \
-  "$fixture_repo/neovim/.config/nvim" \
+  "$fixture_repo/neovim/.config/nvim" "$fixture_repo/.claude/skills" \
   "$fixture_repo/wallpaper/theme" "$fixture_repo/dots/.local/bin" "$fixture_repo/docs" \
   "$fixture_repo/tests" "$fixture_repo/system/greetd" \
   "$fixture_repo/system/pam.d"
@@ -38,6 +38,7 @@ chmod +x "$fixture_repo/hypr/.config/hypr/scripts/shell-reload.sh"
 printf 'one\n' > "$fixture_repo/neovim/.config/nvim/init.lua"
 printf 'one\n' > "$fixture_repo/wallpaper/theme/wallpaper"
 printf 'docs\n' > "$fixture_repo/docs/guide"
+printf 'skill\n' > "$fixture_repo/.claude/skills/example"
 printf 'tests\n' > "$fixture_repo/tests/example"
 printf 'config\n' > "$fixture_repo/system/greetd/config.toml"
 printf 'pam sudo\n' > "$fixture_repo/system/pam.d/sudo"
@@ -67,6 +68,8 @@ output=$(run_dots --dry-run)
 [[ $output != *'  - docs'* && $output != *'  - tests'* && $output != *'  - system'* &&
   $output != *'  - wallpaper'* ]] ||
   fail 'excluded directory appeared as a package'
+# Stowing .claude would link its skills/ and worktrees/ straight into $HOME.
+[[ $output != *.claude* ]] || fail '.claude was treated as a package'
 [[ ! -e $fixture_state && ! -e $calls ]] || fail 'dry run changed fixture state'
 
 # Even an opt-in system dry run only prints commands.
@@ -118,6 +121,7 @@ output=$(run_dots --dry-run --all)
 [[ $output == *'stow --restow --no-folding --target'* ]] ||
   fail '--all no-folding plan missing'
 [[ $output != *'  - wallpaper'* ]] || fail '--all tried to stow wallpaper'
+[[ $output != *.claude* ]] || fail '--all tried to stow .claude'
 
 cat > "$stub_bin/stow" <<'STUB'
 #!/usr/bin/env bash
@@ -322,7 +326,7 @@ grep -F 'sudo arg=mkdir arg=-p arg=--' "$calls" >/dev/null ||
   fail '--system did not create the greetd directory'
 [[ $output == *'Rollback instructions:'* && $output == *'.pre-dots.'* ]] ||
   fail '--system did not print backup and rollback details'
-find "$fixture_system_root/etc" -type f -name '*.pre-dots.*' | grep -q . ||
+[[ -n $(find "$fixture_system_root/etc" -type f -name '*.pre-dots.*' -print -quit) ]] ||
   fail '--system did not retain fixture backups'
 
 # An autostash that pops back with conflicts leaves markers in the work tree.
