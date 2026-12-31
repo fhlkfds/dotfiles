@@ -6,7 +6,6 @@
 // for the disk, which freezes the whole shell when the disk is busy.
 // Pragmas must come first in the file.
 import Quickshell
-import Quickshell.Hyprland
 import QtQuick
 import "notifications" as Notifications
 
@@ -22,40 +21,14 @@ Scope {
   readonly property var voiceCaptionState: VoiceCaptionState
 
   // Wallpaper transitions. Declared first: its Bottom-layer windows must be
-  // created before the desktop widgets so the widgets stack above it.
+  // created before the pinned notes so the notes stack above it.
   WallpaperFx {}
   Bar {}
-  // Desktop widgets hide under a visible scratchpad (DesktopCover.js), which
-  // Hyprland reports only in the monitor IPC object. Refresh it on the event.
-  Connections {
-    target: Hyprland
-    function onRawEvent(event) {
-      if (event.name === "activespecial") Hyprland.refreshMonitors()
-    }
-  }
-  Variants {
-    model: Quickshell.screens
-
-    DesktopClock {
-      required property var modelData
-      output: modelData
-    }
-  }
   // Notes pinned to the desktop.
   Variants {
     model: Quickshell.screens
 
     NotesPinned {
-      required property var modelData
-      output: modelData
-    }
-  }
-  // Spotify-only now-playing card on every monitor's desktop, hidden while
-  // Spotify is closed or has nothing loaded.
-  Variants {
-    model: Quickshell.screens
-
-    DesktopNowPlaying {
       required property var modelData
       output: modelData
     }
