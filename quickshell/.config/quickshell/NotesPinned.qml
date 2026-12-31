@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.Wayland
 
 // Pinned notes, above the wallpaper and below application windows. The empty
-// mask lets clicks through, as in DesktopClock.
+// mask lets clicks through.
 PanelWindow {
   id: panel
   required property var output

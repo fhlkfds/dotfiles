@@ -29,7 +29,7 @@ fi
 # hyprpaper rebuilds its Background surface on every change, so the effect
 # lives on Bottom, created before the desktop widgets, which sit on Bottom too.
 grep -Fq 'WlrLayershell.layer: WlrLayer.Bottom' "$fx" || fail 'WallpaperFx is not on the Bottom layer'
-for widget in DesktopClock DesktopNowPlaying CavaEdgeVisualizer; do
+for widget in NotesPinned CavaEdgeVisualizer; do
   grep -Fq 'WlrLayershell.layer: WlrLayer.Bottom' "$shell_dir/$widget.qml" \
     || fail "$widget is not on the Bottom layer, so the transition would cover it"
 done
