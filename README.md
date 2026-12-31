@@ -639,6 +639,14 @@ the branch checked out in `~/dotfiles` is never touched.
 - The repository is public: every synced wallpaper is published and stays in
   Git history.
 
+Each machine remembers the last wallpaper picked on it and restores that one
+at login. With nothing saved, or when the saved image was deleted, Kelper and
+Tycho start with `frieren-meteor-shower.png` and other machines start with no
+wallpaper. The list of defaults is in `default_wallpaper` in
+`hypr/.local/bin/hypr-wallpaper-picker`.
+`hypr-wallpaper-picker restore --dry-run` prints the image the next login
+would show and changes nothing.
+
 The first run on a machine replaces an existing `~/Pictures/Wallpapers`: links
 the old `stow wallpaper` made are removed, and any other images in it are added
 as new wallpapers. A folder containing unrelated files or links is refused

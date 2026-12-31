@@ -6,6 +6,8 @@ picker="$repo_root/hypr/.local/bin/hypr-wallpaper-picker"
 test_root="$(mktemp -d -t hypr-wallpaper-picker-test.XXXXXX)"
 trap 'chmod -R u+rwx -- "$test_root" 2>/dev/null; rm -rf -- "$test_root"' EXIT
 
+# The machine running this test may have a default wallpaper of its own.
+export HYPR_WALLPAPER_HOST=fixture-host
 # shellcheck source=/dev/null
 source "$picker"
 
@@ -1026,6 +1028,70 @@ hyprpaper_started=0
 ensure_hyprpaper_running() { hyprpaper_started=1; }
 restore_wallpaper || fail "missing saved wallpaper did not fall back cleanly"
 assert_eq 1 "$hyprpaper_started"
+
+# A machine with a default wallpaper starts with it when none is saved.
+host_default="$wallpaper_dir/frieren-meteor-shower.png"
+printf x > "$host_default"
+host_default="$(realpath -e -- "$host_default")"
+mkdir "$test_root/host-bin"
+cat > "$test_root/host-bin/hyprctl" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> '$test_root/host-calls'
+exit "\${HOST_HYPRCTL_STATUS:-0}"
+STUB
+printf '#!/bin/sh\nexit 0\n' > "$test_root/host-bin/pgrep"
+printf '#!/bin/sh\nexit 0\n' > "$test_root/host-bin/sleep"
+chmod +x "$test_root/host-bin/"*
+: > "$test_root/host-calls"
+host_restore() {
+    local host=$1
+    shift
+    PATH="$test_root/host-bin:$PATH" HYPR_WALLPAPER_HOST="$host" \
+        HYPR_WALLPAPER_DIR="$wallpaper_dir" HYPR_WALLPAPER_STATE_FILE="$state_file" \
+        "$picker" restore "$@"
+}
+
+assert_eq "" "$(host_restore fixture-host --dry-run)"
+host_restore fixture-host || fail "restore on a host without a default failed"
+assert_eq "" "$(cat "$test_root/host-calls")"
+assert_missing "$state_file"
+
+for host in Kelper tycho tycho.example.net; do
+    assert_eq "$host_default" "$(host_restore "$host" --dry-run)"
+done
+assert_eq "" "$(cat "$test_root/host-calls")"
+assert_missing "$state_file"
+status=0
+host_restore Kelper --bogus 2>/dev/null || status=$?
+assert_eq 2 "$status"
+
+# A default that could not be shown is not saved.
+if HOST_HYPRCTL_STATUS=1 host_restore Kelper 2>/dev/null; then
+    fail "failed default wallpaper application reported success"
+fi
+assert_missing "$state_file"
+
+: > "$test_root/host-calls"
+printf '{"path":"%s"}\n' "$test_root/missing.jpg" > "$state_file"
+host_restore Kelper || fail "default wallpaper did not restore"
+assert_eq "hyprpaper wallpaper ,$host_default,cover" "$(cat "$test_root/host-calls")"
+assert_eq "$host_default" "$(current_wallpaper)"
+
+# A wallpaper the user picked wins over the default.
+persist_wallpaper "$downloaded"
+picked="$(realpath -e -- "$downloaded")"
+assert_eq "$picked" "$(host_restore Kelper --dry-run)"
+: > "$test_root/host-calls"
+host_restore Kelper || fail "picked wallpaper did not restore over the default"
+assert_eq "hyprpaper wallpaper ,$picked,cover" "$(cat "$test_root/host-calls")"
+
+# A deleted default falls back to an empty desktop.
+rm -f -- "$state_file" "$host_default"
+: > "$test_root/host-calls"
+assert_eq "" "$(host_restore Kelper --dry-run)"
+host_restore Kelper || fail "deleted default wallpaper did not fall back cleanly"
+assert_eq "" "$(cat "$test_root/host-calls")"
+assert_missing "$state_file"
 
 # Explicit theme wallpaper selection is another wallpaper setter. It must write
 # the same state document so the most recent explicit choice wins at next login.
