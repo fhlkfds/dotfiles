@@ -5,6 +5,7 @@ runtime_dir="${HYPR_WALLPAPER_RUNTIME_DIR:-${XDG_RUNTIME_DIR:-/tmp}/hypr-wallpap
 state_file="${HYPR_WALLPAPER_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/hyprland-desktop/wallpaper/current}"
 wallfx_bin="${HYPR_WALLPAPER_WALLFX:-$HOME/.local/bin/wallfx}"
 quickshell_bin="${HYPR_WALLPAPER_QUICKSHELL:-quickshell}"
+host_name="${HYPR_WALLPAPER_HOST:-${HOSTNAME:-}}"
 
 notify() {
     notify-send "Wallpaper picker" "$1"
@@ -497,14 +498,50 @@ set_wallpaper() {
     fi
 }
 
+# The wallpaper a machine starts with when it has none saved, or the saved one
+# was deleted. The table lives in this script so that pulling the repository
+# delivers it; a new file under ~/.config/hypr would need another Stow run.
+default_wallpaper() {
+    local host="${host_name%%.*}" name wallpaper
+    case "${host,,}" in
+        kelper | tycho) name="frieren-meteor-shower.png" ;;
+        *) return 1 ;;
+    esac
+    wallpaper="$wallpaper_dir/$name"
+    [[ -f "$wallpaper" ]] || return 1
+    realpath -e -- "$wallpaper"
+}
+
+# With --dry-run, prints the wallpaper it would apply and changes nothing.
 restore_wallpaper() {
-    local wallpaper=""
+    local wallpaper="" dry_run="${1:-}"
     if wallpaper="$(current_wallpaper)"; then
+        if [[ -n "$dry_run" ]]; then
+            printf '%s\n' "$wallpaper"
+            return
+        fi
         apply_wallpaper "$wallpaper"
         return
     fi
 
-    # No saved wallpaper is non-fatal: leave Hyprpaper running without one.
+    # Saved like a picked wallpaper, so the lock screen and the next
+    # transition see the same image.
+    if wallpaper="$(default_wallpaper)"; then
+        if [[ -n "$dry_run" ]]; then
+            printf '%s\n' "$wallpaper"
+            return
+        fi
+        apply_wallpaper "$wallpaper" || return 1
+        persist_wallpaper "$wallpaper" || {
+            printf 'Wallpaper state could not be saved: %s\n' "$state_file" >&2
+            return 1
+        }
+        return 0
+    fi
+
+    [[ -z "$dry_run" ]] || return 0
+    # No saved or default wallpaper is non-fatal: leave Hyprpaper running
+    # without one.
     ensure_hyprpaper_running
 }
 
@@ -521,7 +558,7 @@ activate_wallhaven() {
 }
 
 usage() {
-    printf 'usage: hypr-wallpaper-picker [index [--paths]|search QUERY PAGE|apply PATH|activate ID URL|current|restore|cleanup]\n' >&2
+    printf 'usage: hypr-wallpaper-picker [index [--paths]|search QUERY PAGE|apply PATH|activate ID URL|current|restore [--dry-run]|cleanup]\n' >&2
     return 2
 }
 
@@ -554,8 +591,13 @@ main() {
             current_wallpaper
             ;;
         restore)
-            (($# == 1)) || { usage; return; }
-            restore_wallpaper
+            if (($# == 1)); then
+                restore_wallpaper
+            elif (($# == 2)) && [[ "$2" == --dry-run ]]; then
+                restore_wallpaper --dry-run
+            else
+                usage
+            fi
             ;;
         cleanup)
             (($# == 1)) || { usage; return; }
