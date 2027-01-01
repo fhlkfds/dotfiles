@@ -20,6 +20,14 @@ hl.window_rule({
     dim_around = true,
 })
 
+-- Overrides dim-floating above (later rules win): X11 tooltips and menus map as
+-- nameless floating windows, and a stuck Spotify tooltip dimmed a whole workspace.
+hl.window_rule({
+    name = "no-dim-x11-popups",
+    match = { float = true, xwayland = true, class = "^$", title = "^$" },
+    dim_around = false,
+})
+
 hl.window_rule({
     name = "localsend",
     match = { class = [[^org\.localsend\.localsend_app$]] },

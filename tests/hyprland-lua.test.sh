@@ -22,6 +22,41 @@ while IFS= read -r -d '' file; do
   luac -p "$file"
 done < <(find "$hypr_root" -type f -name '*.lua' -not -path '*/themes/.active/*' -print0)
 
+# Nameless X11 popups (Spotify's tooltips) map as floating windows and can stick
+# on another workspace. They must not dim it; real floating windows still do.
+lua - "$hypr_root" <<'LUA'
+local rules = {}
+hl = { window_rule = function(rule) table.insert(rules, rule) end }
+dofile(assert(arg[1]) .. "/conf/window_rules.lua")
+
+local function dims(window)
+    local result = false
+    for _, rule in ipairs(rules) do
+        local matches = rule.dim_around ~= nil
+        for key, want in pairs(rule.match) do
+            local have = window[key]
+            if type(want) == "string" then
+                matches = matches and have:match(want) ~= nil
+            else
+                matches = matches and have == want
+            end
+        end
+        if matches then
+            result = rule.dim_around
+        end
+    end
+    return result
+end
+
+local function window(class, title, xwayland)
+    return { float = true, class = class, title = title, xwayland = xwayland }
+end
+
+assert(not dims(window("", "", true)), "a nameless X11 popup dims its workspace")
+assert(dims(window("pavucontrol", "Volume", false)), "a floating window no longer dims")
+assert(dims(window("steam", "Settings", true)), "a named X11 dialog no longer dims")
+LUA
+
 lua - "$hypr_root" <<'LUA'
 local hypr_root = assert(arg[1])
 local captures = {}
