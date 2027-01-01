@@ -67,7 +67,8 @@ stow menu        # ~/.config/lmenu, ~/.local/bin/lmenu
 stow quickshell  # ~/.config/quickshell
 stow windows     # Windows VM helper, Compose template, and application entry
 stow cliphist    # ~/.config/cliphist
-stow xdg         # ~/.config/mimeapps.list, ~/.local/share/applications
+stow xdg         # ~/.config/mimeapps.list, ~/.config/spotify-flags.conf,
+                 # ~/.local/share/applications
 stow zsh         # ~/.zshrc, ~/.p10k.zsh (see Shell setup below)
 ```
 
